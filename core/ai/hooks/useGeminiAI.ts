@@ -1,11 +1,17 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import { gemini } from '../geminiClient';
 import { BaseAIOptions, ChatMessage, ChatAttachment } from '../types';
 
 export interface UseGeminiAIOptions extends BaseAIOptions {
   initialMessages?: ChatMessage[];
+}
+
+export interface SendMessageOptions extends BaseAIOptions {
+  attachments?: ChatAttachment[];
+  skipAppendUserMessage?: boolean;
+  customUserMessage?: ChatMessage;
 }
 
 export function useGeminiAI(defaultOptions: UseGeminiAIOptions = {}) {
@@ -15,6 +21,11 @@ export function useGeminiAI(defaultOptions: UseGeminiAIOptions = {}) {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(
     defaultOptions.initialMessages || []
   );
+
+  const chatMessagesRef = useRef<ChatMessage[]>(chatMessages);
+  useEffect(() => {
+    chatMessagesRef.current = chatMessages;
+  }, [chatMessages]);
 
   /**
    * 1. Sinh văn bản
@@ -87,13 +98,13 @@ export function useGeminiAI(defaultOptions: UseGeminiAIOptions = {}) {
   const sendMessage = useCallback(
     async (
       userContent: string,
-      overrideOptions?: BaseAIOptions & { attachments?: ChatAttachment[] }
+      overrideOptions?: SendMessageOptions
     ): Promise<string | null> => {
       const trimmed = userContent.trim();
       const attachments = overrideOptions?.attachments || [];
       if (!trimmed && attachments.length === 0) return null;
 
-      const newUserMsg: ChatMessage = {
+      const newUserMsg: ChatMessage = overrideOptions?.customUserMessage || {
         id: `user_${Date.now()}`,
         role: 'user',
         content: trimmed || (attachments.length > 0 ? 'Phân tích và giải thích nội dung trong tệp/hình ảnh đính kèm.' : ''),
@@ -101,9 +112,23 @@ export function useGeminiAI(defaultOptions: UseGeminiAIOptions = {}) {
         attachments: attachments.length > 0 ? attachments : undefined,
       };
 
-      const prevMessages = chatMessages;
-      const updatedHistory = [...prevMessages, newUserMsg];
-      setChatMessages(updatedHistory);
+      const prevMessages = chatMessagesRef.current;
+      let updatedHistory: ChatMessage[];
+
+      if (overrideOptions?.skipAppendUserMessage) {
+        // Tin nhắn đã được hiển thị tức thì (Optimistic UI update) ở giao diện
+        const alreadyInList = prevMessages.some((m) => m.id === newUserMsg.id);
+        if (alreadyInList) {
+          updatedHistory = prevMessages;
+        } else {
+          updatedHistory = [...prevMessages, newUserMsg];
+          setChatMessages(updatedHistory);
+        }
+      } else {
+        updatedHistory = [...prevMessages, newUserMsg];
+        setChatMessages(updatedHistory);
+      }
+
       setIsLoading(true);
       setError(null);
 
@@ -140,14 +165,22 @@ export function useGeminiAI(defaultOptions: UseGeminiAIOptions = {}) {
           return res.data;
         } else {
           // Lỗi từ AI: Rollback tin nhắn người dùng chưa được phản hồi để tránh làm hỏng cấu trúc luân phiên user/model
-          setChatMessages(prevMessages);
+          if (overrideOptions?.skipAppendUserMessage) {
+            setChatMessages((prev) => prev.filter((m) => m.id !== newUserMsg.id));
+          } else {
+            setChatMessages(prevMessages);
+          }
           const err = res.error || 'AI không thể phản hồi.';
           setError(err);
           return null;
         }
       } catch (e: any) {
         // Rollback nếu gặp ngoại lệ mạng
-        setChatMessages(prevMessages);
+        if (overrideOptions?.skipAppendUserMessage) {
+          setChatMessages((prev) => prev.filter((m) => m.id !== newUserMsg.id));
+        } else {
+          setChatMessages(prevMessages);
+        }
         const err = e?.message || 'Lỗi kết nối AI chat.';
         setError(err);
         return null;
@@ -155,7 +188,7 @@ export function useGeminiAI(defaultOptions: UseGeminiAIOptions = {}) {
         setIsLoading(false);
       }
     },
-    [chatMessages, defaultOptions]
+    [defaultOptions]
   );
 
   /**

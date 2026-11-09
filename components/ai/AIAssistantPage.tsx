@@ -58,7 +58,9 @@ import {
   AIChatSession,
   AIContextScope,
   CONTEXT_SCOPE_OPTIONS,
+  GlobalAppContextData,
   buildSystemContextPrompt,
+  routeContextWithAI,
   extractAgentActions,
   executeAgentAction,
   formatFileSize,
@@ -77,6 +79,8 @@ import { useIncomeManager } from '@/features/income/hooks/useIncomeManager';
 import { useTravelStore } from '@/features/travel/stores/useTravelStore';
 import { useSpendingStore } from '@/features/spending/stores/useSpendingStore';
 import { useHealthStore } from '@/features/health/stores/useHealthStore';
+import { NutritionService } from '@/features/health/services/nutritionService';
+import { MealPlan } from '@/features/health/types';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { NavTabId } from '../layout/Sidebar';
 
@@ -99,22 +103,30 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
     initStore: initHealthStore,
   } = useHealthStore();
 
+  const [mealPlans, setMealPlans] = useState<MealPlan[]>(() => {
+    return NutritionService.getLocalCache().mealPlans;
+  });
+
   useEffect(() => {
     if (user?.uid) {
       fetchTrips(user.uid);
       const unsubSpending = initSpendingStore(user.uid);
       const unsubHealth = initHealthStore(user.uid);
+      const unsubPlans = NutritionService.subscribeMealPlans(user.uid, (plans) => {
+        setMealPlans(plans);
+      });
       return () => {
         unsubSpending();
         unsubHealth();
+        unsubPlans();
       };
     }
   }, [user?.uid, fetchTrips, initSpendingStore, initHealthStore]);
 
-  const [selectedScope, setSelectedScope] = useState<AIContextScope>('global');
+  const [selectedScope, setSelectedScope] = useState<AIContextScope>('auto');
   const [isScopeMenuOpen, setIsScopeMenuOpen] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'chat' | 'lesson' | 'config'>('chat');
+  const [activeTab, setActiveTab] = useState<'chat' | 'config'>('chat');
   const [inputText, setInputText] = useState('');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [searchHistoryQuery, setSearchHistoryQuery] = useState('');
@@ -134,13 +146,6 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
   });
   const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
   const [isCloudSyncing, setIsCloudSyncing] = useState(false);
-
-  // Lesson plan form state
-  const [lessonSubject, setLessonSubject] = useState(timetable?.subjects[0] || 'Toán');
-  const [lessonGrade, setLessonGrade] = useState('6');
-  const [lessonTopic, setLessonTopic] = useState('');
-  const [generatedPlan, setGeneratedPlan] = useState<string | null>(null);
-  const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
 
   // API Key config
   const [customKey, setCustomKey] = useState<string>(() => getCustomUserApiKey() || '');
@@ -312,33 +317,32 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
     return CONTEXT_SCOPE_OPTIONS.find((o) => o.id === selectedScope) || CONTEXT_SCOPE_OPTIONS[0];
   }, [selectedScope]);
 
-  // Xây dựng system prompt đa bối cảnh toàn diện cho AI Agent
-  const systemInstruction = useMemo(() => {
-    return buildSystemContextPrompt(selectedScope, {
-      user: {
-        name: user?.displayName || myTeacher || selectedTeacher || 'Thầy/Cô',
-        email: user?.email,
-      },
-      timetable,
-      selectedTeacher,
-      myTeacher,
-      classes,
-      students,
-      schedulePatterns,
-      sessions: classSessions,
-      appointments,
-      customers,
-      transactions,
-      trips,
-      expenses,
-      customCategories,
-      monthlyBudget,
-      healthRecords,
-      healthMetrics,
-      checkupSessions: healthCheckupSessions,
-    });
-  }, [
-    selectedScope,
+  // Chuẩn bị dữ liệu ngữ cảnh toàn hệ thống cho AI Agent
+  const contextData: GlobalAppContextData = useMemo(() => ({
+    user: {
+      name: user?.displayName || myTeacher || selectedTeacher || 'Thầy/Cô',
+      email: user?.email,
+    },
+    timetable,
+    selectedTeacher,
+    myTeacher,
+    classes,
+    students,
+    schedulePatterns,
+    sessions: classSessions,
+    appointments,
+    customers,
+    transactions,
+    trips,
+    expenses,
+    customCategories,
+    monthlyBudget,
+    healthRecords,
+    healthMetrics,
+    checkupSessions: healthCheckupSessions,
+    mealPlans,
+    activeMealPlan: mealPlans[0] || null,
+  }), [
     user,
     timetable,
     selectedTeacher,
@@ -357,7 +361,13 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
     healthRecords,
     healthMetrics,
     healthCheckupSessions,
+    mealPlans,
   ]);
+
+  // Xây dựng system prompt đa bối cảnh cho AI Agent
+  const systemInstruction = useMemo(() => {
+    return buildSystemContextPrompt(selectedScope, contextData);
+  }, [selectedScope, contextData]);
 
   const {
     isLoading,
@@ -370,42 +380,32 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
     model: selectedModel as any,
   });
 
+  const [isRouting, setIsRouting] = useState(false);
+  const isBusy = isLoading || isRouting;
+
   const scopeSuggestions = useMemo(() => {
     switch (selectedScope) {
+      case 'auto':
       case 'global':
         return [
-          'Xem cho tôi ngày nào ít tiết học nhất để tôi xin nghỉ',
-          'Tuần này tôi có những buổi nào hoàn toàn trống lịch để nhận thêm việc?',
-          'Tháng này tôi đã chi tiêu bao nhiêu tiền, còn trong hạn mức không?',
-          'Tổng hợp 360 độ: TKB trường, lớp học, học sinh, thù lao, chi tiêu và du lịch',
+          'Đánh giá các chỉ số sức khỏe gần đây xem có bất thường gì không?',
+          'Tháng này tôi đã chi tiêu hết bao nhiêu tiền rồi, còn trong hạn mức không?',
+          'Xem cho tôi tuần này ngày nào ít tiết nhất để tôi xin nghỉ',
+          'Hôm nay tôi có những lớp học hoặc ca dạy gia sư nào?',
+        ];
+      case 'health':
+        return [
+          'Hôm nay tôi vừa đo huyết áp 120/80 mmHg, hãy lưu lại giúp tôi',
+          'Đánh giá các chỉ số xét nghiệm gần đây xem có chỉ số nào cần lưu ý?',
+          'Gợi ý chế độ ăn uống khoa học khi bị mề đay hoặc men gan cao',
+          'Hồ sơ khám sức khỏe gần nhất của tôi có kết luận gì?',
         ];
       case 'teaching':
         return [
-          'Xem cho tôi ngày nào ít tiết học nhất để tôi xin nghỉ',
-          'Tuần này tôi có những buổi nào trống tiết (sáng/chiều)?',
           'Hôm nay tôi dạy những lớp nào, môn gì và tiết mấy?',
-          'Thống kê tổng số tiết dạy và các lớp tôi phụ trách trong tuần',
-        ];
-      case 'classes':
-        return [
+          'Tuần này tôi có những buổi nào hoàn toàn trống tiết để nhận thêm việc?',
           'Danh sách các lớp tôi đang quản lý và sĩ số từng lớp',
-          'Lịch học cố định trong tuần của các lớp ra sao?',
-          'Danh sách học sinh của các lớp và thông tin phụ huynh',
-          'Thống kê các buổi dạy và điểm danh gần nhất',
-        ];
-      case 'schedule':
-        return [
-          'Sắp tới tôi có những ca dạy gia sư / lịch hẹn nào?',
-          'Thống kê tổng số ca dạy tự do đã hoàn thành và chưa hoàn thành',
-          'Ca hẹn tiếp theo diễn ra ở đâu, vào lúc mấy giờ?',
-          'Tổng tiền thù lao từ các ca dạy tự do sắp tới là bao nhiêu?',
-        ];
-      case 'income':
-        return [
-          'Tổng hợp thù lao đã thực nhận và các khoản công nợ đang chờ',
-          'Thống kê doanh thu từ các lớp học và các ca gia sư',
-          'Chi tiết các giao dịch thu nhập gần nhất',
-          'Tình hình tài chính tổng thể của tôi trong tháng này',
+          'Soạn giáo án phát triển năng lực cho tiết học tiếp theo',
         ];
       case 'spending':
         return [
@@ -414,29 +414,14 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
           'So sánh chi tiêu thực tế với hạn mức ngân sách tháng',
           'Nhóm chi tiêu nào đang chiếm tỷ trọng lớn nhất?',
         ];
-      case 'travel':
-        return [
-          'Tôi có những chuyến đi du lịch nào sắp diễn ra?',
-          'Lịch du lịch có bị trùng buổi dạy nào ở trường hay lớp học không?',
-          'Tổng ngân sách và chi phí đã chi cho các chuyến đi',
-          'Gợi ý kế hoạch xin nghỉ hoặc dạy bù để chuẩn bị cho chuyến đi',
-        ];
-      case 'health':
-        return [
-          'Hôm nay tôi vừa đo cân nặng 67.5 kg, huyết áp 120/80 mmHg, hãy lưu lại giúp tôi',
-          'Đây là kết quả xét nghiệm máu: Đường huyết 5.2, Men gan AST 26, ALT 29, Cholesterol 4.7. Hãy lưu vào hệ thống',
-          'Sửa lại chỉ số huyết áp hôm nay thành 118/78 mmHg',
-          'Đánh giá các chỉ số sức khỏe gần đây của tôi xem có chỉ số nào bất thường cần lưu ý không?',
-        ];
       case 'general':
-        return [
-          'Giúp tôi viết một bức thư cảm ơn phụ huynh bằng tiếng Việt trang trọng',
-          'Gợi ý 5 phương pháp sư phạm tích cực giúp học sinh tập trung hơn',
-          'Dịch bài phát biểu này sang tiếng Anh chuẩn phong cách giáo dục',
-          'Lập dàn ý cho một tiết sinh hoạt lớp chủ đề Kỹ năng an toàn số',
-        ];
       default:
-        return [];
+        return [
+          'Giúp tôi viết một bức thư cảm ơn trang trọng bằng tiếng Việt',
+          'Gợi ý 5 phương pháp sư phạm tích cực giúp học sinh tập trung hơn',
+          'Dịch văn bản này sang tiếng Anh chuẩn phong cách sư phạm',
+          'Giải thích và lập dàn ý một bài thuyết trình chuyên môn',
+        ];
     }
   }, [selectedScope]);
 
@@ -449,7 +434,7 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [chatMessages, isLoading]);
+  }, [chatMessages, isBusy]);
 
   const handleCreateNewChat = async () => {
     const newSession: AIChatSession = {
@@ -493,9 +478,22 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
   };
 
   const handleSend = async () => {
-    if ((!inputText.trim() && attachments.length === 0) || isLoading) return;
+    if ((!inputText.trim() && attachments.length === 0) || isBusy) return;
     const text = inputText.trim();
     const currentAttachments = [...attachments];
+    const priorMessages = chatMessages;
+
+    // 1. NGAY LẬP TỨC HIỂN THỊ TIN NHẮN NGƯỜI DÙNG LÊN GIAO DIỆN (OPTIMISTIC UI - 0ms LATENCY)
+    const optimisticUserMsg: ChatMessage = {
+      id: `user_${Date.now()}`,
+      role: 'user',
+      content: text || (currentAttachments.length > 0 ? 'Phân tích và giải thích nội dung trong tệp/hình ảnh đính kèm.' : ''),
+      timestamp: new Date().toISOString(),
+      attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
+    };
+
+    setChatMessages((prev) => [...prev, optimisticUserMsg]);
+    setIsRouting(true);
     setInputText('');
     setAttachments([]);
 
@@ -508,10 +506,35 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
       }
     }
 
+    const hasAttachments = currentAttachments.length > 0;
+
+    // =========================================================================
+    // TẦNG 1: AI CONTEXT ROUTER (Thực hiện ngầm trong khi tin nhắn đã hiển thị)
+    // =========================================================================
+    let dynamicInstruction = '';
+    try {
+      if (selectedScope === 'auto' || !selectedScope) {
+        const decision = await routeContextWithAI(text, hasAttachments);
+        dynamicInstruction = buildSystemContextPrompt(selectedScope, contextData, decision, hasAttachments);
+      } else {
+        dynamicInstruction = buildSystemContextPrompt(selectedScope, contextData, text, hasAttachments);
+      }
+    } catch (err) {
+      console.warn('Lỗi Tầng 1 AI Router, sử dụng fallback prompt:', err);
+      dynamicInstruction = buildSystemContextPrompt(selectedScope, contextData, undefined, hasAttachments);
+    } finally {
+      setIsRouting(false);
+    }
+
+    // =========================================================================
+    // TẦNG 2: AI REASONING & GENERATION (Sinh câu trả lời sâu sắc theo đúng ngữ cảnh)
+    // =========================================================================
     const res = await sendMessage(text, {
-      systemInstruction,
+      systemInstruction: dynamicInstruction,
       model: selectedModel as any,
       attachments: currentAttachments,
+      skipAppendUserMessage: true,
+      customUserMessage: optimisticUserMsg,
     });
 
     if (res) {
@@ -537,14 +560,6 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
 
       const finalModelText = (cleanContent || res) + actionNotification;
 
-      const userMsg: ChatMessage = {
-        id: `user_${Date.now()}`,
-        role: 'user',
-        content: text || (currentAttachments.length > 0 ? 'Phân tích và giải thích nội dung trong tệp/hình ảnh đính kèm.' : ''),
-        timestamp: new Date().toISOString(),
-        attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
-      };
-
       const modelMsg: ChatMessage = {
         id: `model_${Date.now()}`,
         role: 'model',
@@ -558,7 +573,7 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
         return [...withoutLast, modelMsg];
       });
 
-      const newMessages = [...chatMessages, userMsg, modelMsg];
+      const newMessages = [...priorMessages, optimisticUserMsg, modelMsg];
 
       const targetSession = sessions.find((s) => s.id === currentSessionId);
       const updatedSession: AIChatSession = {
@@ -581,6 +596,7 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
       );
     } else {
       // Khôi phục lại nội dung nhập và tệp đính kèm để người dùng không phải gõ hoặc chọn lại ảnh
+      setChatMessages(priorMessages);
       setInputText(text);
       if (currentAttachments.length > 0) {
         setAttachments(currentAttachments);
@@ -592,27 +608,6 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
     setCustomUserApiKey(customKey);
     setSavedKeySuccess(true);
     setTimeout(() => setSavedKeySuccess(false), 3000);
-  };
-
-  const handleGenerateLessonPlan = async () => {
-    if (!lessonTopic.trim() || isGeneratingPlan) return;
-    setIsGeneratingPlan(true);
-    try {
-      const prompt = promptTemplates.lessonPlanGenerator(lessonSubject, `Khối ${lessonGrade}`, lessonTopic);
-      const res = await gemini.generateText(prompt, {
-        temperature: 0.6,
-        model: selectedModel as any,
-      });
-      if (res.success && res.data) {
-        setGeneratedPlan(res.data);
-      } else {
-        alert(res.error || 'Không thể soạn giáo án lúc này.');
-      }
-    } catch (err: any) {
-      alert(err?.message || 'Lỗi khi kết nối dịch vụ Trợ lý AI.');
-    } finally {
-      setIsGeneratingPlan(false);
-    }
   };
 
   const handleCopy = (text: string, id: string) => {
@@ -628,7 +623,7 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
   return (
     <div className="w-full flex-1 flex flex-col bg-white dark:bg-zinc-950 min-h-0 overflow-hidden">
       {/* 1. Thanh Tiêu Đề Phân Hệ Trợ Lý AI */}
-      <div className="shrink-0 border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 overflow-x-auto">
+      <div className="shrink-0 border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             onClick={() => setIsSidebarOpen(!isSidebarOpen)}
@@ -638,47 +633,48 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
             {isSidebarOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeft className="w-4 h-4 text-zinc-700 dark:text-zinc-300" />}
           </button>
 
-          {/* 2 tabs: Trò chuyện & Soạn Giáo Án */}
-          <div className="flex items-center gap-1.5 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 shrink-0">
+              Trợ Lý AI
+            </span>
             <button
               type="button"
-              onClick={() => setActiveTab('chat')}
-              className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition cursor-pointer shrink-0 whitespace-nowrap ${activeTab === 'chat'
-                  ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 shadow-xs'
-                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
-                }`}
+              onClick={() => setActiveTab(activeTab === 'config' ? 'chat' : 'config')}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-100/80 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 border border-blue-200/60 dark:border-blue-800 text-blue-600 dark:text-blue-400 text-xs font-medium cursor-pointer transition truncate"
+              title="Nhấn để tùy chỉnh bối cảnh dữ liệu hoặc đổi mô hình AI"
             >
-              <Bot className="w-3.5 h-3.5 shrink-0" />
-              <span>Trò chuyện</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('lesson')}
-              className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition cursor-pointer shrink-0 whitespace-nowrap ${activeTab === 'lesson'
-                  ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 shadow-xs'
-                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
-                }`}
-            >
-              <BookOpen className="w-3.5 h-3.5 shrink-0" />
-              <span>Soạn Giáo Án</span>
+              <Sparkles className="w-3 h-3 shrink-0 text-blue-500" />
+              <span className="truncate">{currentScopeConfig.label}</span>
             </button>
           </div>
         </div>
 
-        {/* Nút Cài đặt (Icon bánh răng) */}
-        <button
-          type="button"
-          onClick={() => setActiveTab(activeTab === 'config' ? 'chat' : 'config')}
-          className={`p-2 rounded-lg text-xs font-medium transition cursor-pointer flex items-center justify-center shrink-0 ${activeTab === 'config'
-              ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 shadow-xs'
-              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-800'
+        {/* Nút thao tác nhanh bên phải: Cuộc trò chuyện mới & Cài đặt */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleCreateNewChat}
+            className="px-3 py-1.5 rounded-lg text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition cursor-pointer flex items-center gap-1.5 text-xs font-medium border border-zinc-200 dark:border-zinc-800 shadow-2xs"
+            title="Tạo cuộc trò chuyện mới"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Trò chuyện mới</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab(activeTab === 'config' ? 'chat' : 'config')}
+            className={`p-2 rounded-lg text-xs font-medium transition cursor-pointer flex items-center justify-center shrink-0 ${
+              activeTab === 'config'
+                ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 shadow-xs'
+                : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-800'
             }`}
-          title={activeTab === 'config' ? 'Quay lại Trò chuyện' : 'Cài đặt'}
-          aria-label="Cài đặt"
-        >
-          <Settings className="w-4 h-4" />
-        </button>
+            title={activeTab === 'config' ? 'Quay lại Trò chuyện' : 'Cài đặt bối cảnh & mô hình'}
+            aria-label="Cài đặt"
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       {/* 2. Thân chính: Bố cục 2 cột (Left Sidebar: Lịch sử, Right Area: Nội dung) */}
@@ -977,14 +973,18 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
                   ))
                 )}
 
-                {isLoading && (
+                {isBusy && (
                   <div className="flex items-center gap-2.5 w-full text-xs text-zinc-500 dark:text-zinc-400">
                     <div className="w-7 h-7 rounded-full bg-gradient-to-tr from-blue-500/15 via-indigo-500/10 to-purple-500/15 border border-blue-200/60 dark:border-blue-900/40 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0 shadow-2xs">
                       <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 animate-pulse" />
                     </div>
                     <div className="flex items-center gap-2">
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
-                      <span>Trợ lý AI đang phân tích và xử lý câu trả lời...</span>
+                      <span>
+                        {isRouting
+                          ? 'Trí tuệ nhân tạo đang phân tích bối cảnh & tra cứu dữ liệu...'
+                          : 'Trợ lý AI đang suy luận và xử lý câu trả lời...'}
+                      </span>
                     </div>
                   </div>
                 )}
@@ -1135,14 +1135,14 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
                         <button
                           type="button"
                           onClick={handleSend}
-                          disabled={(!inputText.trim() && attachments.length === 0) || isLoading}
-                          className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center transition-all cursor-pointer shadow-xs ${(!inputText.trim() && attachments.length === 0) || isLoading
+                          disabled={(!inputText.trim() && attachments.length === 0) || isBusy}
+                          className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center transition-all cursor-pointer shadow-xs ${(!inputText.trim() && attachments.length === 0) || isBusy
                               ? 'bg-zinc-200/70 dark:bg-zinc-800 text-zinc-400 dark:text-zinc-600 cursor-not-allowed'
                               : 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 hover:scale-105 active:scale-95 shadow-md shadow-zinc-900/10'
                             }`}
                           title="Gửi câu hỏi (Enter)"
                         >
-                          {isLoading ? (
+                          {isBusy ? (
                             <Loader2 className="w-4 h-4 animate-spin" />
                           ) : (
                             <ArrowUp className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.5]" />
@@ -1185,95 +1185,7 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
             </div>
           )}
 
-          {/* TAB 2: SOẠN KẾ HOẠCH BÀI DẠY (GIÁO ÁN) */}
-          {activeTab === 'lesson' && (
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 w-full">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1 block">
-                    Môn học
-                  </label>
-                  <input
-                    type="text"
-                    value={lessonSubject}
-                    onChange={(e) => setLessonSubject(e.target.value)}
-                    className="w-full px-3 py-2 text-base sm:text-xs rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 font-normal focus:outline-none focus:ring-1 focus:ring-zinc-900 dark:focus:ring-zinc-100"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1 block">
-                    Khối lớp
-                  </label>
-                  <select
-                    value={lessonGrade}
-                    onChange={(e) => setLessonGrade(e.target.value)}
-                    className="w-full px-3 py-2 text-base sm:text-xs rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 font-normal focus:outline-none focus:ring-1 focus:ring-zinc-900 dark:focus:ring-zinc-100"
-                  >
-                    <option value="6">Khối 6</option>
-                    <option value="7">Khối 7</option>
-                    <option value="8">Khối 8</option>
-                    <option value="9">Khối 9</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1 block">
-                    Tên bài học / Chủ đề
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Ví dụ: Phép cộng phân số"
-                    value={lessonTopic}
-                    onChange={(e) => setLessonTopic(e.target.value)}
-                    className="w-full px-3 py-2 text-base sm:text-xs rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 font-normal focus:outline-none focus:ring-1 focus:ring-zinc-900 dark:focus:ring-zinc-100"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleGenerateLessonPlan}
-                disabled={!lessonTopic.trim() || isGeneratingPlan}
-                className="w-full py-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-900 font-medium text-xs disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2 transition shadow-xs"
-              >
-                {isGeneratingPlan ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Đang soạn giáo án...</span>
-                  </>
-                ) : (
-                  <>
-                    <BookOpen className="w-3.5 h-3.5" />
-                    <span>Tạo Kế Hoạch Bài Dạy Chuẩn 4 Hoạt Động</span>
-                  </>
-                )}
-              </button>
-
-              {generatedPlan && (
-                <div className="bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 rounded-xl p-4 space-y-3">
-                  <div className="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 pb-2">
-                    <span className="font-semibold text-xs text-zinc-900 dark:text-zinc-100">
-                      Kế hoạch bài dạy đã tạo:
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(generatedPlan, 'lesson')}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs font-normal hover:text-zinc-900 cursor-pointer"
-                    >
-                      {copiedId === 'lesson' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiedId === 'lesson' ? 'Đã sao chép' : 'Sao chép'}</span>
-                    </button>
-                  </div>
-                  <div className="max-h-[50vh] overflow-y-auto pr-1">
-                    <MarkdownRenderer content={generatedPlan} />
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 3: CÀI ĐẶT TRỢ LÝ AI & BỐI CẢNH */}
+          {/* TAB 2: CÀI ĐẶT TRỢ LÝ AI & BỐI CẢNH */}
           {activeTab === 'config' && (
             <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6 max-w-4xl 2xl:max-w-5xl mx-auto w-full animate-fadeIn pb-12">
               {/* Header của mục cài đặt */}
@@ -1306,7 +1218,7 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
                       Phạm vi Bối cảnh Dữ liệu (Context Scope)
                     </h4>
                     <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                      Chọn nguồn dữ liệu mà Trợ lý AI được phép kết nối và tổng hợp khi phân tích hoặc trả lời câu hỏi của Thầy/Cô.
+                      Chọn nguồn dữ liệu mà Trợ lý AI được phép kết nối và tổng hợp khi phân tích hoặc trả lời câu hỏi.
                     </p>
                   </div>
                 </div>
@@ -1319,29 +1231,26 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
                         key={opt.id}
                         type="button"
                         onClick={() => setSelectedScope(opt.id)}
-                        className={`p-3.5 rounded-xl border text-left cursor-pointer transition-all flex flex-col justify-between ${isSelected
+                        className={`p-3.5 rounded-xl border text-left cursor-pointer transition-all flex flex-col justify-between ${
+                          isSelected
                             ? 'bg-blue-50/80 dark:bg-blue-950/40 border-blue-400 dark:border-blue-700 ring-1 ring-blue-400/40 shadow-xs'
                             : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700'
-                          }`}
+                        }`}
                       >
                         <div>
                           <div className="flex items-center justify-between gap-1.5 mb-1.5">
                             <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
                               <div className="p-1 rounded-md bg-zinc-100 dark:bg-zinc-800 text-blue-600 dark:text-blue-400 shrink-0">
-                                {opt.id === 'global' && <Globe className="w-3.5 h-3.5" />}
-                                {opt.id === 'teaching' && <CalendarDays className="w-3.5 h-3.5" />}
-                                {opt.id === 'classes' && <GraduationCap className="w-3.5 h-3.5" />}
-                                {opt.id === 'schedule' && <Clock className="w-3.5 h-3.5" />}
-                                {opt.id === 'income' && <DollarSign className="w-3.5 h-3.5" />}
-                                {opt.id === 'spending' && <Wallet className="w-3.5 h-3.5" />}
-                                {opt.id === 'travel' && <Compass className="w-3.5 h-3.5" />}
+                                {opt.id === 'auto' && <Sparkles className="w-3.5 h-3.5 text-blue-600" />}
                                 {opt.id === 'health' && <HeartPulse className="w-3.5 h-3.5 text-rose-500" />}
-                                {opt.id === 'general' && <Bot className="w-3.5 h-3.5" />}
+                                {opt.id === 'teaching' && <CalendarDays className="w-3.5 h-3.5 text-amber-600" />}
+                                {opt.id === 'spending' && <Wallet className="w-3.5 h-3.5 text-emerald-600" />}
+                                {opt.id === 'general' && <Bot className="w-3.5 h-3.5 text-indigo-600" />}
                               </div>
                               <span>{opt.label}</span>
                             </span>
                             {opt.badge && (
-                              <span className="px-1.5 py-0.5 rounded text-[9px] font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 shrink-0">
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-medium bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300 shrink-0">
                                 {opt.badge}
                               </span>
                             )}

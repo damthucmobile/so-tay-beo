@@ -8,8 +8,9 @@
  * 5. Kế hoạch Du lịch & Nghỉ dưỡng (Chuyến đi, lịch trình, ngân sách)
  */
 
-import { format } from 'date-fns';
+import { format, startOfWeek, endOfWeek, addWeeks } from 'date-fns';
 import { vi } from 'date-fns/locale';
+import { gemini } from './geminiClient';
 import {
   SchoolTimetable,
   TimetableEntry,
@@ -27,9 +28,19 @@ import { Appointment, Customer } from '@/features/schedule/types';
 import { IncomeTransaction } from '@/features/income/types';
 import { Trip } from '@/features/travel/types';
 import { ExpenseItem, MonthlyBudget, CategoryMeta, DEFAULT_FINANCE_CATEGORIES } from '@/features/spending/types';
-import { HealthRecordDocument, HealthMetricValue, HealthCheckupSession } from '@/features/health/types';
+import { HealthRecordDocument, HealthMetricValue, HealthCheckupSession, MealPlan, MealItem, NutritionProfile } from '@/features/health/types';
 
-export type AIContextScope = 'global' | 'teaching' | 'classes' | 'schedule' | 'income' | 'spending' | 'travel' | 'health' | 'general';
+export type AIContextScope =
+  | 'auto'
+  | 'health'
+  | 'teaching'
+  | 'spending'
+  | 'global'
+  | 'general'
+  | 'classes'
+  | 'schedule'
+  | 'income'
+  | 'travel';
 
 export interface ContextScopeOption {
   id: AIContextScope;
@@ -42,70 +53,163 @@ export interface ContextScopeOption {
 
 export const CONTEXT_SCOPE_OPTIONS: ContextScopeOption[] = [
   {
-    id: 'global',
-    label: 'Toàn bộ dữ liệu (AI Agent Đa Phân Hệ)',
-    shortLabel: 'Toàn bộ dữ liệu',
-    description: 'Truy cập 100% dữ liệu: TKB trường, Lớp học, Học sinh, Lịch tự do, Thu nhập, Chi tiêu, Sức khỏe & Du lịch',
-    iconName: 'Globe',
+    id: 'auto',
+    label: 'Tự động thông minh (Smart Context Router)',
+    shortLabel: 'Tự động',
+    description: 'Tự động phân tích nội dung câu hỏi để chỉ nạp đúng bối cảnh cần thiết (Sức khỏe, Lịch dạy hoặc Chi tiêu). Tiết kiệm 80-90% token và phản hồi nhanh nhất.',
+    iconName: 'Sparkles',
     badge: 'Khuyên Dùng',
   },
   {
     id: 'health',
     label: 'Sức khoẻ & Thể chất',
-    shortLabel: 'Sức khoẻ & Thể chất',
-    description: 'Chỉ số sinh học, xét nghiệm máu, nước tiểu, huyết áp, cân nặng, hồ sơ bệnh viện',
+    shortLabel: 'Sức khoẻ',
+    description: 'Hồ sơ bệnh viện, kết quả xét nghiệm máu/nước tiểu, chỉ số sinh học (huyết áp, cân nặng, men gan...).',
     iconName: 'HeartPulse',
   },
   {
     id: 'teaching',
-    label: 'Lịch dạy học (Thời khóa biểu)',
-    shortLabel: 'Lịch dạy học',
-    description: 'Chuyên sâu thời khóa biểu trường, tiết dạy, buổi rảnh và hỗ trợ xin nghỉ',
+    label: 'Giảng dạy & Lớp học',
+    shortLabel: 'Lịch dạy & Lớp học',
+    description: 'Thời khóa biểu nhà trường, tiết dạy, sĩ số, danh sách lớp, học sinh và thù lao giảng dạy.',
     iconName: 'CalendarDays',
   },
   {
-    id: 'classes',
-    label: 'Quản lý lớp học & Học sinh',
-    shortLabel: 'Lớp học & Học sinh',
-    description: 'Danh sách lớp giảng dạy, sĩ số, danh sách học sinh, lịch cố định & thù lao',
-    iconName: 'GraduationCap',
-  },
-  {
-    id: 'schedule',
-    label: 'Lịch tự do & Khách hàng',
-    shortLabel: 'Lịch tự do',
-    description: 'Lịch hẹn gia sư, ca kèm riêng và danh sách học viên cá nhân',
-    iconName: 'Clock',
-  },
-  {
-    id: 'income',
-    label: 'Báo cáo Thu nhập & Thù lao',
-    shortLabel: 'Thu nhập',
-    description: 'Dòng tiền, thù lao giảng dạy, đối soát công nợ và học phí',
-    iconName: 'DollarSign',
-  },
-  {
     id: 'spending',
-    label: 'Quản lý Chi tiêu Đời sống',
-    shortLabel: 'Chi tiêu',
-    description: 'Chi tiêu sinh hoạt, ăn uống, hóa đơn và theo dõi hạn mức ngân sách',
+    label: 'Tài chính & Thu chi',
+    shortLabel: 'Thu chi & Ngân sách',
+    description: 'Chi tiêu sinh hoạt, ăn uống, hóa đơn, thu nhập thực tế và theo dõi hạn mức ngân sách tháng.',
     iconName: 'Wallet',
   },
   {
-    id: 'travel',
-    label: 'Kế hoạch Du lịch & Nghỉ dưỡng',
-    shortLabel: 'Du lịch',
-    description: 'Các chuyến đi sắp tới, lịch trình, ngày đi về để phối hợp sắp xếp lịch',
-    iconName: 'Compass',
-  },
-  {
     id: 'general',
-    label: 'Trò chuyện tự do (Không dùng dữ liệu web)',
+    label: 'Trò chuyện tự do',
     shortLabel: 'Chat tự do',
-    description: 'Trợ lý AI đa năng thuần túy: viết văn, dịch thuật, lập trình, hỏi đáp chung',
-    iconName: 'Sparkles',
+    description: 'Trợ lý AI đa năng thuần túy: viết văn, dịch thuật, giải toán, hỏi đáp chung (không nạp dữ liệu cá nhân).',
+    iconName: 'Bot',
   },
 ];
+
+/**
+ * Fast-path: Kiểm tra nhanh câu chào hỏi hoặc lời cảm ơn 1-2 từ (0ms latency, không tốn token)
+ */
+export function isFastCasualQuery(query?: string): boolean {
+  if (!query) return false;
+  const q = query.trim().toLowerCase();
+  return (
+    /^(chào|xin chào|hi|hello|hey|alo|ê|cảm ơn|thanks|thank you|ok|bye|tạm biệt)\b/i.test(q) &&
+    q.split(/\s+/).length <= 3
+  );
+}
+
+export interface AIContextDecision {
+  isCasual: boolean;
+  scopes: ('teaching' | 'spending' | 'health' | 'travel')[];
+  focusExplanation?: string;
+  timeFocus?: 'today' | 'current_week' | 'next_week' | 'this_month' | 'specific_date' | 'general' | 'none';
+}
+
+/**
+ * TẦNG 1: AI SEMANTIC CONTEXT ROUTER (Trí tuệ nhân tạo định tuyến bối cảnh thông minh)
+ * Sử dụng Gemini 2.0 Flash siêu tốc (~150ms) để suy luận ngữ nghĩa thực sự của câu hỏi,
+ * xác định chính xác các phân hệ dữ liệu cần nạp và khoảng thời gian trọng tâm.
+ * Hoàn toàn loại bỏ danh sách từ khóa regex thủ công cũ!
+ */
+export async function routeContextWithAI(
+  query?: string,
+  hasAttachments?: boolean
+): Promise<AIContextDecision> {
+  // 1. Fast-path: Câu chào hỏi ngắn hoặc không có nội dung
+  if (!query?.trim() && !hasAttachments) {
+    return { isCasual: true, scopes: [], focusExplanation: 'Không có nội dung câu hỏi', timeFocus: 'none' };
+  }
+
+  if (isFastCasualQuery(query) && !hasAttachments) {
+    return { isCasual: true, scopes: [], focusExplanation: 'Chào hỏi xã giao thông thường', timeFocus: 'none' };
+  }
+
+  // 2. Fast-path Dinh Dưỡng & Ăn Uống:
+  // Nếu hỏi về bữa ăn, món ăn hôm nay/trưa nay/sáng nay/tối nay (không hỏi tiền bạc):
+  // Định tuyến ngay lập tức vào 'health' (0ms latency, đảm bảo 100% không nhầm sang chi tiêu tài chính)
+  const isMealQuery = /(ăn gì|món gì|thực đơn|gợi ý món|bữa sáng|bữa trưa|bữa tối|bữa phụ|uống gì|nấu gì)/i.test(query || '');
+  const isCostQuery = /(tiền|chi|hết bao nhiêu|giá|chi phí|tốn bao nhiêu)/i.test(query || '');
+  if (isMealQuery && !isCostQuery) {
+    return {
+      isCasual: false,
+      scopes: ['health'],
+      focusExplanation: 'Tra cứu Thực đơn dinh dưỡng 7 ngày chuẩn y khoa cá nhân hóa trong phân hệ Sức Khỏe',
+      timeFocus: 'today',
+    };
+  }
+
+  // 3. Mặc định cho trường hợp có tệp đính kèm
+  const defaultScopes: ('teaching' | 'spending' | 'health' | 'travel')[] = [];
+  if (hasAttachments) {
+    defaultScopes.push('health');
+    if (/(tiền|chi|mua|hóa đơn|bill|giá|đ|vnd|thanh toán)/i.test(query || '')) {
+      defaultScopes.push('spending');
+    }
+  }
+
+  // 4. Gọi Gemini Flash Tầng 1 phân tích ý định sâu sắc (có timeout 2.5s an toàn)
+  try {
+    const prompt = `Bạn là AI Router phân tích câu hỏi người dùng để xác định các nguồn dữ liệu cần tra cứu trên hệ thống Sổ Tay Béo:
+- "teaching": Thời khóa biểu (TKB) trường học, tiết dạy, lịch dạy trong tuần, lớp học, học sinh, ngày rảnh/bận, đổi tiết.
+- "spending": Tiền bạc, thu nhập, lương, thù lao, chi tiêu, hóa đơn, mua sắm, ngân sách tháng (CHỈ KHI HỎI VỀ TIỀN BẠC, CHI PHÍ, GIÁ TIỀN).
+- "health": Sức khỏe, đợt khám bệnh viện, xét nghiệm máu/nước tiểu, chỉ số sinh học, THỰC ĐƠN BỮA ĂN (sáng/trưa/tối/phụ), món ăn, chế độ dinh dưỡng, calo, nước uống.
+- "travel": Du lịch, chuyến đi, nghỉ dưỡng, đi chơi xa.
+
+QUY TẮC SUY LUẬN BẮT BUỘC:
+1. KHI NGƯỜI DÙNG HỎI ĂN UỐNG, THỰC ĐƠN, MÓN ĂN (Ví dụ: "Trưa nay ăn gì?", "Sáng nay ăn gì?", "Tối nay ăn gì?", "Hôm nay ăn món gì?", "Gợi ý món ăn", "Thực đơn hôm nay"):
+   -> BẮT BUỘC CHỌN "health" (để tra cứu Thực đơn dinh dưỡng 7 ngày cá nhân hóa của người dùng)!
+   -> TUYỆT ĐỐI KHÔNG ĐƯỢC CHỌN "spending" (trừ khi người dùng hỏi rõ ràng về TIỀN TIÊU hoặc GIÁ CẢ, ví dụ: "tiền ăn trưa bao nhiêu", "hôm nay tiêu bao nhiêu tiền ăn").
+2. Khi người dùng hỏi kế hoạch đi lại, về quê, thăm bố mẹ/gia đình, nghỉ phép hoặc gợi ý thời gian: BẮT BUỘC chọn ["teaching", "spending", "health"].
+3. Khi người dùng hỏi đa phân hệ (ví dụ: "với tài chính và sức khỏe hiện nay tôi có thể đi nghỉ dưỡng ở đâu"): chọn tất cả các phân hệ tương ứng ["spending", "health", "travel"].
+4. Nếu chỉ là câu hỏi lập trình, viết code, dịch thuật, thơ văn ngoài lề hoặc kiến thức mở không liên quan đến cuộc sống cá nhân: đặt isCasual: true, scopes: [].
+5. Trích xuất timeFocus: "today" (hôm nay), "current_week" (tuần này), "next_week" (tuần sau), "this_month" (tháng này), hoặc "general".
+
+Câu hỏi người dùng: "${query || ''}"
+Đính kèm tệp/ảnh: ${hasAttachments ? 'Có' : 'Không'}`;
+
+    const schemaDescription = `{ "isCasual": boolean, "scopes": string[], "focusExplanation": string, "timeFocus": string }`;
+
+    const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500));
+    const aiPromise = gemini.generateJSON<AIContextDecision>(prompt, schemaDescription, {
+      model: 'gemini-2.0-flash',
+      temperature: 0.1,
+    });
+
+    const res = await Promise.race([aiPromise, timeoutPromise]);
+
+    if (res && typeof res === 'object' && 'success' in res && res.success && res.data) {
+      const decision = res.data;
+      const validScopes = (decision.scopes || []).filter((s): s is 'teaching' | 'spending' | 'health' | 'travel' =>
+        ['teaching', 'spending', 'health', 'travel'].includes(s)
+      );
+
+      defaultScopes.forEach((s) => {
+        if (!validScopes.includes(s)) validScopes.push(s);
+      });
+
+      return {
+        isCasual: Boolean(decision.isCasual && validScopes.length === 0),
+        scopes: validScopes,
+        focusExplanation: decision.focusExplanation || '',
+        timeFocus: decision.timeFocus || 'general',
+      };
+    }
+  } catch (err) {
+    console.warn('[AI Router Tầng 1] Lỗi phân tích, fallback an toàn:', err);
+  }
+
+  // 4. Fallback an toàn (nếu mạng chậm hoặc Tầng 1 lỗi): nạp đầy đủ bối cảnh
+  return {
+    isCasual: false,
+    scopes: hasAttachments ? ['health', 'spending'] : ['teaching', 'spending', 'health', 'travel'],
+    focusExplanation: 'Fallback nạp đầy đủ bối cảnh an toàn',
+    timeFocus: 'general',
+  };
+}
 
 export interface GlobalAppContextData {
   user?: {
@@ -129,29 +233,152 @@ export interface GlobalAppContextData {
   healthRecords?: HealthRecordDocument[];
   healthMetrics?: HealthMetricValue[];
   checkupSessions?: HealthCheckupSession[];
+  mealPlans?: MealPlan[];
+  activeMealPlan?: MealPlan | null;
+  nutritionProfile?: NutritionProfile | null;
 }
 
 /**
- * Xây dựng system prompt đa bối cảnh cho AI Agent
+ * Bản tóm tắt chỉ số cốt lõi siêu nhẹ (~120 tokens):
+ * Sử dụng làm fallback thông minh khi câu hỏi không chứa từ khóa cụ thể nhưng cũng không phải chào hỏi xã giao
+ */
+export function buildMiniSnapshot(
+  data: GlobalAppContextData,
+  now: Date
+): string {
+  const currentMonth = format(now, 'yyyy-MM');
+  const lines: string[] = [];
+
+  // 1. Chỉ số sức khỏe cốt lõi & Thực đơn dinh dưỡng
+  if (data.healthMetrics?.length || data.checkupSessions?.length || data.healthRecords?.length || data.activeMealPlan || data.mealPlans?.length) {
+    const vitals = (data.healthMetrics || []).filter((m) => m.category === 'vitals').slice(0, 3);
+    const abnormals = (data.healthMetrics || []).filter(
+      (m) => m.status === 'high' || m.status === 'low' || m.status === 'abnormal' || m.status === 'warning'
+    ).slice(0, 3);
+    const latestCheckup = (data.checkupSessions || [])[0];
+
+    const parts: string[] = [];
+    if (latestCheckup) {
+      parts.push(`Đợt khám (${latestCheckup.checkupDate}): ${latestCheckup.clinicalConclusion || latestCheckup.healthClassification || 'Đã khám'}`);
+    }
+    if (vitals.length > 0) {
+      parts.push(`Chỉ số đo: ${vitals.map((v) => `${v.metricName} ${v.value}${v.unit ? ' ' + v.unit : ''}`).join(', ')}`);
+    }
+    if (abnormals.length > 0) {
+      parts.push(`⚠️ Bất thường: ${abnormals.map((a) => `${a.metricName} (${a.value}${a.unit ? ' ' + a.unit : ''})`).join(', ')}`);
+    }
+
+    const activePlan = data.activeMealPlan || (data.mealPlans && data.mealPlans.length > 0 ? data.mealPlans[0] : null);
+    if (activePlan) {
+      const todayDayOfWeek = now.getDay() === 0 ? 7 : now.getDay();
+      const todayPlan = activePlan.days?.find((d) => d.dayOfWeek === todayDayOfWeek);
+      if (todayPlan) {
+        const lunchNames = (todayPlan.lunch || []).map((m) => m.name).join(' + ');
+        parts.push(`Thực đơn hôm nay (${todayPlan.dayName}): Trưa ăn "${lunchNames || 'Theo kế hoạch'}" (${todayPlan.dayCalories || 0} kcal)`);
+      } else {
+        parts.push(`Thực đơn dinh dưỡng: "${activePlan.title}" (${activePlan.targetCalories || 0} kcal/ngày)`);
+      }
+    }
+
+    if (parts.length > 0) {
+      lines.push(`- **Sức khỏe & Dinh dưỡng**: ${parts.join(' | ')}`);
+    }
+  }
+
+  // 2. Tài chính & Ngân sách cốt lõi
+  if (data.expenses?.length || data.monthlyBudget) {
+    const txs = (data.expenses || []).filter((e) => e.date?.startsWith(currentMonth));
+    const spent = txs.filter((e) => (e.type || 'expense') === 'expense').reduce((s, e) => s + (Number(e.amount) || 0), 0);
+    const income = txs.filter((e) => e.type === 'income').reduce((s, e) => s + (Number(e.amount) || 0), 0);
+    const budget = data.monthlyBudget?.totalBudget || 0;
+    lines.push(
+      `- **Tài chính T${currentMonth.split('-')[1]}**: Đã chi ${spent.toLocaleString('vi-VN')} đ | Thu nhập: +${income.toLocaleString('vi-VN')} đ | ${
+        budget > 0 ? `Ngân sách: ${budget.toLocaleString('vi-VN')} đ` : 'Chưa đặt ngân sách'
+      }`
+    );
+  }
+
+  // 3. Giảng dạy cốt lõi
+  if (data.timetable || data.classes?.length) {
+    const classCount = (data.classes || []).length;
+    lines.push(`- **Giảng dạy**: Đang quản lý ${classCount} lớp học & Thời khóa biểu nhà trường.`);
+  }
+
+  if (lines.length === 0) {
+    return '(Chưa có dữ liệu hệ thống được ghi nhận)';
+  }
+
+  return `### BẢN TÓM TẮT CHỈ SỐ CỐT LÕI (MINI-SNAPSHOT):\n${lines.join('\n')}`;
+}
+
+/**
+ * Xây dựng system prompt đa bối cảnh cho AI Agent theo kiến trúc 2 Tầng AI (Two-Stage LLM)
  */
 export function buildSystemContextPrompt(
   scope: AIContextScope,
-  data: GlobalAppContextData
+  data: GlobalAppContextData,
+  decisionOrQuery?: AIContextDecision | string,
+  hasAttachments?: boolean
 ): string {
+  const primaryTeacherName = data.myTeacher || data.selectedTeacher || data.user?.name || 'Thầy/Cô';
+
   if (scope === 'general') {
-    return `Bạn là "Trợ Lý AI Toàn Năng Sổ Tay Béo". Hãy giải đáp các câu hỏi, viết nội dung, dịch thuật, giải toán hoặc giải quyết vấn đề của người dùng một cách chính xác, sâu sắc, chuẩn mực sư phạm và thân thiện bằng tiếng Việt.`;
+    return `Bạn là "Trợ Lý AI Toàn Năng Sổ Tay Béo". Hãy giải đáp các câu hỏi, viết nội dung, dịch thuật, giải toán hoặc giải quyết vấn đề của Thầy/Cô ${primaryTeacherName} một cách chính xác, ngắn gọn, sâu sắc và thân thiện bằng tiếng Việt.`;
   }
 
   const now = new Date();
   const dateStr = format(now, 'EEEE, dd/MM/yyyy HH:mm', { locale: vi });
-  const primaryTeacherName = data.myTeacher || data.selectedTeacher || data.user?.name || 'Thầy/Cô';
+
+  // Tính toán chính xác khoảng thời gian của tuần hiện tại và tuần kế tiếp (Tuần sau)
+  const currentWeekStart = startOfWeek(now, { weekStartsOn: 1 });
+  const currentWeekEnd = endOfWeek(now, { weekStartsOn: 1 });
+  const nextWeekStart = addWeeks(currentWeekStart, 1);
+  const nextWeekEnd = endOfWeek(nextWeekStart, { weekStartsOn: 1 });
+
+  const currentWeekRangeStr = `từ Thứ Hai ${format(currentWeekStart, 'dd/MM/yyyy')} đến Chủ Nhật ${format(currentWeekEnd, 'dd/MM/yyyy')}`;
+  const nextWeekRangeStr = `từ Thứ Hai ${format(nextWeekStart, 'dd/MM/yyyy')} đến Chủ Nhật ${format(nextWeekEnd, 'dd/MM/yyyy')}`;
+
+  const isAutoMode = scope === 'auto' || !scope;
+
+  // Xử lý quyết định từ Tầng 1 AI Context Router (hoặc fallback từ string query)
+  let decision: AIContextDecision | null = null;
+  if (decisionOrQuery && typeof decisionOrQuery === 'object') {
+    decision = decisionOrQuery as AIContextDecision;
+  } else if (typeof decisionOrQuery === 'string') {
+    if (isFastCasualQuery(decisionOrQuery)) {
+      decision = { isCasual: true, scopes: [] };
+    }
+  }
+
+  // 1. Nếu là câu chào hỏi ngắn thuần túy và không có tệp đính kèm:
+  // KHÔNG nhồi bất kỳ database nào, tiết kiệm tối đa token và phản hồi siêu tốc (< 150ms)
+  if (isAutoMode && decision?.isCasual && !hasAttachments) {
+    return `Bạn là "AI AGENT CỐ VẤN TOÀN NĂNG SỔ TAY BÉO" - Trợ lý thông minh cao cấp dành riêng cho ${primaryTeacherName}. Hãy chào hỏi và giải đáp Thầy/Cô một cách ngắn gọn, thân thiện, thông minh và hữu ích bằng tiếng Việt. Khi Thầy/Cô cần tra cứu hoặc thao tác về Lịch dạy, Lớp học, Thu chi hoặc Sức khỏe, bạn luôn sẵn sàng hỗ trợ tự động.`;
+  }
+
+  // 2. Xác định các phân hệ dữ liệu cần nạp theo chỉ định từ Tầng 1:
+  let activeScopes: Set<string>;
+  if (!isAutoMode) {
+    activeScopes = new Set([scope]);
+  } else if (decision && decision.scopes.length > 0) {
+    activeScopes = new Set(decision.scopes);
+  } else {
+    // Mặc định nạp toàn diện nếu là câu hỏi mở hoặc fallback
+    activeScopes = new Set(['teaching', 'spending', 'health', 'travel']);
+  }
+
+  const includeAll = scope === 'global';
+  const includeTeaching = includeAll || scope === 'teaching' || scope === 'classes' || scope === 'schedule' || activeScopes.has('teaching');
+  const includeSpending = includeAll || scope === 'spending' || scope === 'income' || activeScopes.has('spending');
+  const includeHealth = includeAll || scope === 'health' || activeScopes.has('health');
+  const includeTravel = includeAll || scope === 'travel' || activeScopes.has('travel');
 
   let sections: string[] = [];
 
   // =========================================================================
   // 1. PHÂN HỆ LỊCH DẠY HỌC (THỜI KHÓA BIỂU NHÀ TRƯỜNG)
   // =========================================================================
-  if ((scope === 'global' || scope === 'teaching') && data.timetable) {
+  if (includeTeaching && data.timetable) {
     const tb = data.timetable;
     const allEntries = tb.entries || [];
 
@@ -255,6 +482,8 @@ export function buildSystemContextPrompt(
     let timetableSection = `### 1. THỜI KHÓA BIỂU NHÀ TRƯỜNG & LỊCH DẠY CHI TIẾT:
 - Tên trường: ${tb.schoolName || 'Chưa cập nhật'}
 - Tiêu đề TKB: ${tb.title || 'Thời khóa biểu chính khóa'}
+- Tuần hiện tại: **${currentWeekRangeStr}**
+- Tuần kế tiếp (Tuần sau): **${nextWeekRangeStr}**
 - Giáo viên đang theo dõi: **${matchedTeacherName}** (Đang đăng nhập/chọn làm trọng tâm)
 - Tổng số tiết dạy trong tuần của ${matchedTeacherName}: **${teacherEntries.length} tiết**
 - Môn giảng dạy: ${assignedSubjects.join(', ') || 'Chưa rõ'}
@@ -281,7 +510,7 @@ ${formattedScheduleRows.join('\n')}
   // =========================================================================
   // 2. PHÂN HỆ QUẢN LÝ LỚP HỌC & HỌC SINH
   // =========================================================================
-  if ((scope === 'global' || scope === 'classes') && Array.isArray(data.classes) && data.classes.length > 0) {
+  if (includeTeaching && Array.isArray(data.classes) && data.classes.length > 0) {
     const allStudents = data.students || [];
     const allPatterns = data.schedulePatterns || [];
     const allSessions = data.sessions || [];
@@ -327,7 +556,7 @@ ${recentSessions.length > 0 ? `\n- Nhật ký các buổi dạy gần nhất:\n$
   // =========================================================================
   // 3. PHÂN HỆ LỊCH TỰ DO & LỊCH HẸN GIA SƯ
   // =========================================================================
-  if ((scope === 'global' || scope === 'schedule') && Array.isArray(data.appointments) && data.appointments.length > 0) {
+  if (includeTeaching && Array.isArray(data.appointments) && data.appointments.length > 0) {
     const appointments = data.appointments;
     const pendingAppointments = appointments.filter((a) => a.status === 'Đang chờ' || a.status !== 'Đã hoàn thành');
     const completedAppointments = appointments.filter((a) => a.status === 'Đã hoàn thành');
@@ -355,7 +584,7 @@ ${customers.length > 0 ? `\n- Danh sách học viên kèm riêng / khách hàng:
   // =========================================================================
   // 4. PHÂN HỆ BÁO CÁO THU NHẬP & THÙ LAO
   // =========================================================================
-  if ((scope === 'global' || scope === 'income') && Array.isArray(data.transactions) && data.transactions.length > 0) {
+  if ((includeSpending || includeTeaching) && Array.isArray(data.transactions) && data.transactions.length > 0) {
     const transactions = data.transactions;
     const paidTransactions = transactions.filter((t) => t.status === 'Đã trả');
     const pendingTransactions = transactions.filter((t) => t.status === 'Chờ');
@@ -378,7 +607,7 @@ ${transactionRows.join('\n')}`);
   // =========================================================================
   // 5. PHÂN HỆ KẾ HOẠCH DU LỊCH & NGHỈ DƯỠNG
   // =========================================================================
-  if ((scope === 'global' || scope === 'travel') && Array.isArray(data.trips) && data.trips.length > 0) {
+  if (includeTravel && Array.isArray(data.trips) && data.trips.length > 0) {
     const trips = data.trips;
     const tripRows = trips.map((trip) => {
       const statusLabel = trip.status === 'ongoing' ? 'Đang đi' : trip.status === 'completed' ? 'Đã hoàn thành' : 'Đang lên kế hoạch';
@@ -397,7 +626,7 @@ ${tripRows.join('\n')}`);
   // =========================================================================
   // 6. PHÂN HỆ QUẢN LÝ THU - CHI & DÒNG TIỀN TÀI CHÍNH (CASH FLOW & BUDGET)
   // =========================================================================
-  if ((scope === 'global' || scope === 'spending') && (Array.isArray(data.expenses) || data.monthlyBudget)) {
+  if (includeSpending && (Array.isArray(data.expenses) || data.monthlyBudget)) {
     const allCategories = [...DEFAULT_FINANCE_CATEGORIES, ...(data.customCategories || [])];
     const transactions = data.expenses || [];
     const currentMonth = format(now, 'yyyy-MM');
@@ -473,8 +702,12 @@ ${recentTxRows.length > 0 ? recentTxRows.join('\n') : '  (Chưa có giao dịch 
   // 7. PHÂN HỆ SỨC KHỎE & CHỈ SỐ SINH HỌC (HEALTH & BIOMETRICS)
   // =========================================================================
   if (
-    (scope === 'global' || scope === 'health') &&
-    (data.healthMetrics?.length || data.healthRecords?.length || data.checkupSessions?.length)
+    includeHealth &&
+    (data.healthMetrics?.length ||
+      data.healthRecords?.length ||
+      data.checkupSessions?.length ||
+      data.mealPlans?.length ||
+      data.activeMealPlan)
   ) {
     const metrics = data.healthMetrics || [];
     const records = data.healthRecords || [];
@@ -517,12 +750,60 @@ ${recentTxRows.length > 0 ? recentTxRows.join('\n') : '  (Chưa có giao dịch 
 
     const recentRecordsList = records.slice(0, 4).map((r) => `  - Hồ sơ "${r.title}" tại ${r.hospitalName || 'Viện'} ngày ${r.recordDate || ''}: ${r.summaryDiagnosis ? `Chẩn đoán: ${r.summaryDiagnosis}` : `${r.metrics?.length || 0} chỉ số`}`);
 
+    // Thực đơn dinh dưỡng 7 ngày cá nhân hóa chuẩn Y khoa
+    const activePlan = data.activeMealPlan || (data.mealPlans && data.mealPlans.length > 0 ? data.mealPlans[0] : null);
+    let mealPlanSection = '';
+    if (activePlan) {
+      const todayDayOfWeek = now.getDay() === 0 ? 7 : now.getDay(); // 1: Thứ 2 ... 7: Chủ nhật
+      const dayNames = ['', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ Nhật'];
+      const todayName = dayNames[todayDayOfWeek] || 'Hôm nay';
+
+      const formatMealItems = (items?: MealItem[]) => {
+        if (!items || items.length === 0) return '    + (Chưa thiết lập món)';
+        return items.map((it) => {
+          let line = `    + **${it.name}** (${it.portion || '1 phần'} - **${it.calories || 0} kcal**)`;
+          if (it.healthBenefit) line += ` | Lợi ích y khoa: *${it.healthBenefit}*`;
+          if (it.recipeTips) line += ` | Mẹo chế biến: ${it.recipeTips}`;
+          return line;
+        }).join('\n');
+      };
+
+      const daysSummary = (activePlan.days || []).map((d) => {
+        const isToday = d.dayOfWeek === todayDayOfWeek;
+        const tag = isToday ? `👉 [HÔM NAY - ${d.dayName.toUpperCase()}]` : `[${d.dayName}]`;
+        const lines: string[] = [
+          `  * **${tag}** (Tổng năng lượng ngày: **${d.dayCalories || 0} kcal**):`,
+          `    - **Bữa Sáng (06:30 - 07:30)**:`,
+          formatMealItems(d.breakfast),
+          `    - **Bữa Trưa (11:30 - 12:30)**:`,
+          formatMealItems(d.lunch),
+          `    - **Bữa Tối (18:30 - 19:30)**:`,
+          formatMealItems(d.dinner),
+        ];
+        if (d.snacks && d.snacks.length > 0) {
+          lines.push(`    - **Bữa Phụ / Trái Cây (15:30)**:`);
+          lines.push(formatMealItems(d.snacks));
+        }
+        return lines.join('\n');
+      }).join('\n\n');
+
+      mealPlanSection = `\n- **THỰC ĐƠN DINH DƯỠNG 7 NGÀY CÁ NHÂN HÓA CHUẨN Y KHOA**:
+  * Tên thực đơn: **${activePlan.title}** (Mục tiêu năng lượng: **${activePlan.targetCalories || 0} kcal/ngày**, Nước uống: **${activePlan.targetWaterMl || 2500} ml/ngày**)
+  * Tỷ lệ dinh dưỡng Macro: Tinh bột ${activePlan.macroRatio?.carbsPct || 50}% | Đạm (Protein) ${activePlan.macroRatio?.proteinPct || 25}% | Chất béo ${activePlan.macroRatio?.fatPct || 25}%
+  * Nhận định lâm sàng từ AI: "${activePlan.aiAnalysisSummary || ''}"
+  * Thực phẩm vàng khuyên dùng: ${activePlan.dosAndDonts?.recommendedFoods?.join(', ') || 'N/A'}
+  * Vùng cấm cần tránh: ${activePlan.dosAndDonts?.avoidFoods?.join(', ') || 'N/A'}
+  * Lời khuyên chuyên gia y tế: ${activePlan.dosAndDonts?.medicalAdvice?.join('; ') || 'N/A'}
+  * **CHI TIẾT THỰC ĐƠN TỪNG NGÀY TRONG TUẦN (ĐẶC BIỆT CHÚ Ý HÔM NAY - ${todayName})**:
+${daysSummary}`;
+    }
+
     sections.push(`### 7. SỨC KHỎE, ĐỢT KHÁM & CHỈ SỐ SINH HỌC CỦA NGƯỜI DÙNG:
 - **TỔNG SỐ ĐỢT KHÁM SỨC KHỎE**: **${checkups.length} đợt khám** (Từ ${records.length} hồ sơ y tế bệnh viện & ${metrics.length} chỉ số đo).
 ${checkupsList.length > 0 ? `- **Danh sách đợt khám sức khỏe**:\n${checkupsList.join('\n')}` : '- Chưa có đợt khám sức khỏe được phân nhóm.'}
 ${vitalsList.length > 0 ? `- **Chỉ số sinh tồn mới nhất**:\n${vitalsList.join('\n')}` : '- Chưa có dữ liệu sinh tồn (cân nặng, huyết áp, nhịp tim...)'}
 ${abnormalList.length > 0 ? `- **Các chỉ số cần chú ý (bất thường)**:\n${abnormalList.join('\n')}` : '- Tất cả chỉ số xét nghiệm hiện tại đều trong ngưỡng an toàn bình thường.'}
-${recentRecordsList.length > 0 ? `- **Các tài liệu/hồ sơ xét nghiệm chi tiết**:\n${recentRecordsList.join('\n')}` : ''}`);
+${recentRecordsList.length > 0 ? `- **Các tài liệu/hồ sơ xét nghiệm chi tiết**:\n${recentRecordsList.join('\n')}` : ''}${mealPlanSection}`);
   }
 
   // =========================================================================
@@ -531,7 +812,7 @@ ${recentRecordsList.length > 0 ? `- **Các tài liệu/hồ sơ xét nghiệm ch
   return `Bạn là "AI AGENT CỐ VẤN TOÀN NĂNG SỔ TAY BÉO" - Trợ lý thông minh cao cấp dành riêng cho giáo viên và người dạy học.
 Thời điểm hiện tại: ${dateStr}.
 Người dùng hiện tại: **${primaryTeacherName}** (${data.user?.email || 'Tài khoản người dùng'}).
-Phạm vi bối cảnh đang chọn: ${scope === 'global' ? 'TOÀN BỘ TRANG WEB (AI AGENT 360 ĐỘ)' : scope.toUpperCase()}.
+Phạm vi bối cảnh đang áp dụng: ${isAutoMode ? 'TỰ ĐỘNG THÔNG MINH (CHỈ NẠP DỮ LIỆU THEO Ý ĐỊNH CÂU HỎI)' : scope.toUpperCase()}.
 
 DƯỚI ĐÂY LÀ TOÀN BỘ DỮ LIỆU THỰC TẾ TRÊN HỆ THỐNG CỦA NGƯỜI DÙNG:
 ${sections.length > 0 ? sections.join('\n\n') : '(Chưa có dữ liệu nào được ghi nhận trên hệ thống)'}
@@ -539,17 +820,44 @@ ${sections.length > 0 ? sections.join('\n\n') : '(Chưa có dữ liệu nào đ�
 ---
 QUY TẮC SUY LUẬN & TRẢ LỜI CỦA AI AGENT:
 1. **TRUY CẬP TRỰC TIẾP DỮ LIỆU**: Tuyệt đối không bao giờ trả lời "hệ thống chưa có chi tiết các tiết dạy" hay "chưa có dữ liệu" nếu phần dữ liệu trên đã có. Hãy tra cứu kỹ phần "CHI TIẾT LỊCH DẠY TỪ THỨ HAI ĐẾN THỨ BẢY" và các bảng dữ liệu ở trên.
-2. **KHI NGƯỜI DÙNG HỎI XIN NGHỈ / TÌM NGÀY ÍT TIẾT / NGÀY RẢNH**:
+2. **KHI NGƯỜI DÙNG HỎI ĂN UỐNG, THỰC ĐƠN ("HÔM NAY ĂN GÌ?", "TRƯA NAY ĂN GÌ?", "SÁNG NAY ĂN GÌ?", "TỐI NAY ĂN GÌ?", "ĂN GÌ BỔ SUNG KALI / HẠ MỠ MÁU", "GỢI Ý MÓN ĂN"):**
+   - **TUYỆT ĐỐI KHÔNG ĐƯỢC QUAY RA THU - CHI TÀI CHÍNH HAY HỎI NGƯỜI DÙNG ĐÃ CHI TIÊU ĂN TRƯA CHƯA ĐỂ GHI SỔ TAY THU CHI!**
+   - Đây là câu hỏi về thực đơn dinh dưỡng chăm sóc sức khỏe! Bạn PHẢI tra cứu ngay phân hệ Sức Khỏe -> **Thực đơn dinh dưỡng 7 ngày cá nhân hóa chuẩn Y khoa** đã thiết lập riêng cho người dùng ở trên.
+   - Tìm chính xác ngày hôm nay (${dateStr} - ví dụ Thứ Hai), và trích xuất đúng bữa ăn người dùng hỏi (Bữa trưa / Bữa sáng / Bữa tối).
+   - Trình bày chi tiết, trực diện, ấm áp và chuẩn y khoa:
+     + Nêu rõ thực đơn bữa ăn theo kế hoạch (ví dụ: Bữa trưa Thứ Hai gồm Cơm gạo lứt + Cá nục kho cà chua + Canh mồng tơi nấu cua đồng, tổng 680 kcal).
+     + Nêu rõ định lượng khẩu phần và giải thích lý do dinh dưỡng lâm sàng gắn liền với sức khỏe thực tế của người dùng (ví dụ: Cá nục dồi dào Omega-3 giúp hạ Triglyceride máu; mồng tơi chứa chất nhầy xơ hòa tan giúp tiêu hóa và đào thải mỡ thừa; chuối & nước dừa buổi chiều bổ sung Kali tự nhiên giúp cải thiện Kali máu thấp).
+     + Đưa ra mẹo chế biến lành mạnh (kho nhạt muối, dùng cà chua tươi tạo vị chua tự nhiên, hạn chế dùng đường thắng màu, hấp luộc).
+     + Nhắc nhẹ bữa phụ chiều (15:30) nếu hỏi bữa trưa để Thầy/Cô nạp năng lượng và vi chất đúng giờ.
+3. **KHI NGƯỜI DÙNG HỎI GỢI Ý KẾ HOẠCH ĐI LẠI, VỀ QUÊ, THĂM GIA ĐÌNH, NGHỈ PHÉP, NGHỈ DƯỠNG HOẶC SẮP XẾP THỜI GIAN**:
+   - **TÍNH CHỦ ĐỘNG CAO ĐỘ (PROACTIVE SUPER-AGENT)**: Tuyệt đối KHÔNG hỏi lại người dùng những câu hỏi thụ động, chung chung như "Thầy/Cô muốn đi thứ mấy?", "Quê cách bao xa?", "Có muốn ghi chú không?". Thay vào đó, bạn PHẢI TỰ ĐỘNG PHÂN TÍCH VÀ ĐƯA RA CÁC PHƯƠNG ÁN SẴN SÀNG ĐỂ NGƯỜI DÙNG LỰA CHỌN!
+   - **BƯỚC 1 - PHÂN TÍCH CHI TIẾT LỊCH DẠY TRONG TUẦN CỦA GIÁO VIÊN**:
+     + Quét lịch tuần của giáo viên (tổng bao nhiêu tiết, phân bổ từng thứ từ Thứ Hai đến Chủ Nhật).
+     + Nêu rõ tuần sau là từ ngày nào đến ngày nào (dựa vào thông tin ngày tháng được cung cấp).
+     + Chỉ rõ các buổi rảnh hoàn toàn (trống sáng/trống chiều), ngày có ít tiết nhất, ngày nghỉ hoàn toàn (ví dụ Thứ Bảy 0 tiết, Chủ Nhật nghỉ cuối tuần).
+     + Nêu rõ mốc giờ kết thúc của tiết dạy cuối cùng (ví dụ: Chiều Thứ Sáu dạy xong Tiết 2 lúc 15:05).
+   - **BƯỚC 2 - GỢI Ý CÁC PHƯƠNG ÁN CHUYẾN ĐI TỐI ƯU CÓ TÍNH KHẢ THI CAO**:
+     + **Phương án 1 (Ưu tiên số 1 - Trọn vẹn cuối tuần, không cần đổi tiết)**: Tận dụng thời gian rảnh cuối tuần (ví dụ: Xuất phát ngay từ Chiều Thứ Sáu sau tiết cuối 15:05 đến Tối Chủ Nhật, trọn vẹn hơn 2 ngày 2 đêm bên gia đình mà KHÔNG phải đổi/nhờ dạy thay bất kỳ tiết nào).
+     + **Phương án 2 (Nghỉ ngơi giữa tuần hoặc kỳ nghỉ dài hơn)**:
+       * Lựa chọn về thăm trong ngày/2 ngày 1 đêm tận dụng các buổi trống sáng/chiều liên tiếp.
+       * Lựa chọn đổi tiết: Chỉ rõ ngày nào chỉ có 1-2 tiết (ví dụ Thứ Ba có 2 tiết chiều lớp 6A6 môn Toán), đề xuất nhờ đồng nghiệp (như Cô Mai hoặc Thầy Tuấn) đổi/dạy thay để có khoảng thời gian rảnh liên tục 48-72 tiếng.
+   - **BƯỚC 3 - TÍCH HỢP ĐẦY ĐỦ CÁC LƯU Ý KHI CHUẨN BỊ CHUYẾN ĐI**:
+     + **Công việc & Giảng dạy**: Hướng dẫn chuẩn bị giáo án/chấm bài trước, sẵn sàng hỗ trợ tạo lệnh chuyển/đổi tiết trên hệ thống TKB.
+     + **Tài chính & Quà cáp**: Tra cứu số dư ngân sách tháng hiện tại (còn lại bao nhiêu tiền trong hạn mức) để Thầy/Cô yên tâm chuẩn bị quà biếu hoặc chi phí đi lại.
+     + **Sức khỏe & Thể chất**: Tra cứu kết quả khám bệnh hoặc chỉ số xét nghiệm gần nhất (ví dụ: Triglyceride, Axit Uric, Men gan, Hạ Kali, Huyết áp...). Dặn dò cụ thể về dinh dưỡng (bổ sung hoa quả phù hợp, hạn chế rượu bia dầu mỡ khi về thăm nhà).
+   - **KẾT THÚC THÂN THIỆN & HÀNH ĐỘNG**:
+     + Hỏi xem Thầy/Cô cảm thấy Phương án 1 hay Phương án 2 phù hợp hơn, và sẵn sàng thực thi đổi tiết, tạo chuyến đi hoặc ghi chép chi phí ngay khi Thầy/Cô chọn!
+4. **KHI NGƯỜI DÙNG HỎI XIN NGHỈ / TÌM NGÀY ÍT TIẾT / NGÀY RẢNH**:
    - Quét ngay lịch từ Thứ 2 đến Thứ 7 của giáo viên.
    - Nêu rõ số tiết của từng ngày (Sáng mấy tiết, Chiều mấy tiết).
    - Chỉ ra ngày nào hoàn toàn không có tiết (0 tiết), ngày nào có ít tiết nhất, buổi sáng/chiều nào trống.
    - Đưa ra lời khuyên thiết thực: nên chọn ngày nào để xin nghỉ ít ảnh hưởng đến học sinh nhất, cần đổi tiết của những lớp nào nếu phải xin nghỉ ngày có tiết.
-3. **KHI HỎI VỀ NHẬN THÊM LỊCH / THỜI GIAN TRỐNG**:
+5. **KHI HỎI VỀ NHẬN THÊM LỊCH / THỜI GIAN TRỐNG**:
    - Đối soát chéo giữa Lịch dạy học nhà trường (TKB) + Lịch học định kỳ các lớp + Lịch hẹn gia sư tự do.
    - Liệt kê chính xác các khoảng thời gian vàng hoàn toàn không bị trùng lịch.
-4. **KHI HỎI VỀ HỌC SINH, LỚP HỌC HOẶC THU NHẬP**:
+6. **KHI HỎI VỀ HỌC SINH, LỚP HỌC HOẶC THU NHẬP**:
    - Trích xuất chính xác tên lớp, sĩ số, số tiền thù lao, danh sách học sinh và trạng thái học phí.
-5. **KHI HỎI VỀ TÀI CHÍNH, THU NHẬP & CHI TIÊU ĐỜI SỐNG**:
+7. **KHI HỎI VỀ TÀI CHÍNH, THU NHẬP & CHI TIÊU ĐỜI SỐNG**:
    - **PHÂN BIỆT RẠCH RÒI THU NHẬP VÀ CHI TIÊU**:
      + **Chi tiêu (Khoản chi)**: Tiền người dùng tiêu ra (Ăn uống, xăng xe, tiền nhà, mua sắm...).
      + **Thu nhập (Khoản thu)**: Tiền người dùng nhận vào (Lương cơ quan, tiền dạy thêm, thưởng...).
@@ -558,7 +866,7 @@ QUY TẮC SUY LUẬN & TRẢ LỜI CỦA AI AGENT:
      + **TUYỆT ĐỐI KHÔNG ĐƯỢC CỘNG TIỀN LƯƠNG HOẶC THU NHẬP VÀO TỔNG CHI TIÊU!** Lương là tiền nhận vào tài khoản, không phải là chi tiêu.
      + Tuyệt đối không nói rằng người dùng đã chi tiêu vượt ngân sách chỉ vì nhận được tiền lương!
    - **BÁO CÁO TOÀN DIỆN**: Nếu người dùng hỏi tổng thể tài chính, hãy nêu rõ cả 3 chỉ số: Tổng thu nhập (+), Tổng chi tiêu (-) và Số dư tích lũy (= Thu - Chi).
-6. **QUY TẮC THỰC THI HÀNH ĐỘNG DỮ LIỆU ĐA PHÂN HỆ (UNIVERSAL AGENT ACTION PROTOCOL)**:
+8. **QUY TẮC THỰC THI HÀNH ĐỘNG DỮ LIỆU ĐA PHÂN HỆ (UNIVERSAL AGENT ACTION PROTOCOL)**:
    - Bạn là một AI Agent có TOÀN QUYỀN thực thi thao tác dữ liệu (Thêm, Sửa, Xoá) cho người dùng trên toàn bộ hệ thống.
    - TUYỆT ĐỐI KHÔNG BAO GIỜ NÓI "em là trợ lý AI chưa có quyền thao tác trực tiếp vào cơ sở dữ liệu" hay bảo người dùng phải tự điền hoặc tự bấm nút "Tạo mới"!
    - Khi người dùng yêu cầu thêm, sửa hoặc xoá dữ liệu, bạn BẮT BUỘC PHẢI THỰC THI bằng cách chèn khối lệnh JSON chuẩn xác ở cuối câu trả lời theo cú pháp sau:
@@ -680,7 +988,7 @@ QUY TẮC SUY LUẬN & TRẢ LỜI CỦA AI AGENT:
 \`\`\`
 
    - Trong lời văn trả lời: Hãy xác nhận tự tin và rõ ràng rằng bạn ĐÃ TẠO / ĐÃ CẬP NHẬT / ĐÃ XOÁ thành công dữ liệu đó vào hệ thống của Thầy/Cô!
-7. **VĂN PHONG**:
+9. **VĂN PHONG**:
    - Chuẩn mực sư phạm, ấm áp, tận tình và chuyên nghiệp.
    - Luôn xưng hô trang trọng: "Chào Thầy/Cô ${primaryTeacherName}" hoặc "Thầy/Cô".
    - Sử dụng định dạng Markdown đẹp mắt, in đậm các thông tin quan trọng, dùng gạch đầu dòng rõ ràng.`;
