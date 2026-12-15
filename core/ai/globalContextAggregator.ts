@@ -11,6 +11,7 @@
 import { format, startOfWeek, endOfWeek, addWeeks } from 'date-fns';
 import { vi } from 'date-fns/locale';
 import { gemini } from './geminiClient';
+import { DEFAULT_GEMINI_MODEL } from './types';
 import {
   SchoolTimetable,
   TimetableEntry,
@@ -175,7 +176,7 @@ Câu hỏi người dùng: "${query || ''}"
 
     const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500));
     const aiPromise = gemini.generateJSON<AIContextDecision>(prompt, schemaDescription, {
-      model: 'gemini-2.0-flash',
+      model: (typeof window !== 'undefined' ? (window as any).__GEMINI_MODEL__ : null) || process.env.NEXT_PUBLIC_GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
       temperature: 0.1,
     });
 

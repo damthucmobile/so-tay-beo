@@ -1,3 +1,4 @@
+import { getAuthHeaders } from '@/core/firebase/auth/authHeaders';
 import {
   AIResponse,
   ChatCompletionOptions,
@@ -62,6 +63,7 @@ async function callGeminiApi<T = any>(
 
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
+      ...(await getAuthHeaders()),
     };
 
     if (customKey) {
@@ -185,4 +187,56 @@ export const gemini = {
       ...options,
     });
   },
+
+  /**
+   * Gọi Personal AI Agent 2.0 (Server-side Orchestrator qua /api/ai/agent)
+   */
+  async agent(payload: {
+    query: string;
+    history?: any[];
+    attachments?: any[];
+    sessionId?: string;
+    teacherName?: string;
+    model?: string;
+    idToken?: string;
+  }): Promise<
+    AIResponse<string> & {
+      actionsExecuted?: any[];
+      clientActions?: Array<{ action: string; params: Record<string, unknown> }>;
+      trace?: any;
+    }
+  > {
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+
+      if (payload.idToken) {
+        headers['Authorization'] = `Bearer ${payload.idToken}`;
+      }
+
+      const res = await fetch('/api/ai/agent', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+      });
+
+      if (res.status === 401) {
+        return {
+          success: false,
+          error: 'Chưa đăng nhập hoặc phiên đăng nhập đã hết hạn.',
+        };
+      }
+
+      const json = await res.json();
+      return json;
+    } catch (err: any) {
+      console.error('[GeminiClient] Agent API Error:', err);
+      return {
+        success: false,
+        error: err?.message || 'Không thể kết nối đến máy chủ AI Agent.',
+      };
+    }
+  },
 };
+

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireUser } from '@/core/firebase/admin/apiAuth';
 import {
   generateTextServer,
   generateJsonServer,
@@ -12,6 +13,9 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
+  const authUser = await requireUser(req);
+  if (authUser instanceof NextResponse) return authUser;
+
   try {
     const body = await req.json();
     const action: AIActionType = body.action || 'generate-text';

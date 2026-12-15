@@ -185,8 +185,8 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   const quickAmounts = type === 'income' ? INCOME_QUICK_AMOUNTS : EXPENSE_QUICK_AMOUNTS;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="relative w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
+    <div className="modal-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm animate-in fade-in duration-200">
+      <div className="modal-panel relative w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-border/60">
           <div>
@@ -431,7 +431,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
           </div>
 
           {/* Buttons */}
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-border/60">
+          <div className="modal-footer flex items-center justify-end gap-2 pt-3 border-t border-border/60">
             <Button type="button" variant="outline" onClick={onClose} disabled={isSaving}>
               Hủy
             </Button>

@@ -1,11 +1,15 @@
 // app/api/media/upload-url/route.ts
 import { NextRequest, NextResponse } from 'next/server';
+import { requireUser } from '@/core/firebase/admin/apiAuth';
 import { R2Service } from '@/core/cloudflare';
 
 /**
  * API cấp Presigned Upload URL cho Client tải ảnh/video/tệp trực tiếp lên Cloudflare R2
  */
 export async function POST(req: NextRequest) {
+  const authUser = await requireUser(req);
+  if (authUser instanceof NextResponse) return authUser;
+
   try {
     if (!R2Service.isConfigured()) {
       return NextResponse.json(
@@ -19,7 +23,8 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { filename, contentType, folder, metadata, userId } = body;
+    const { filename, contentType, folder, metadata } = body;
+    const userId = authUser.uid; // không tin userId gửi từ client
 
     if (!filename || !contentType) {
       return NextResponse.json(

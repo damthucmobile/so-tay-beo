@@ -108,8 +108,13 @@ export const COLLECTIONS = {
   // ============================================================================
   // PHÂN HỆ TRỢ LÝ AI (AI ASSISTANT MODULE)
   // ============================================================================
+  // PHÂN HỆ TRỢ LÝ AI & BỘ NHỚ DÀI HẠN (AI ASSISTANT & MEMORY MODULE)
+  // ============================================================================
   /** Danh sách phiên chat và lịch sử hội thoại AI đa thiết bị */
   AI_CHAT_SESSIONS: 'ai_chat_sessions',
+
+  /** Bộ nhớ dài hạn và hồ sơ ngữ cảnh cá nhân của Trợ lý AI 2.0 */
+  AI_MEMORIES: 'ai_memories',
 
   // ============================================================================
   // PHÂN HỆ THEO DÕI HOẠT ĐỘNG & XEM GẦN ĐÂY (ACTIVITY & RECENT VIEWS)

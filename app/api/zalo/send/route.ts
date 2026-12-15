@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireUserOrCron } from '@/core/firebase/admin/apiAuth';
 import { ZaloService } from '@/core/notifications/zaloService';
 import { adminDb } from '@/core/firebase/admin';
 
 export async function POST(req: NextRequest) {
+  const caller = await requireUserOrCron(req);
+  if (caller instanceof NextResponse) return caller;
+
   try {
     const body = await req.json();
     const { recipientId, phoneNumber, teacherName, periodInfo, customMessage } = body;

@@ -102,3 +102,114 @@ body {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* ==============================================================================
+   FORM / MODAL NHẬP LIỆU TRÊN ĐIỆN THOẠI (< 640px)
+   Mọi modal được đánh dấu .modal-overlay (lớp phủ) và .modal-panel (khung form)
+   sẽ hiển thị dạng bottom sheet: trượt từ đáy, rộng hết màn hình, cuộn bên trong,
+   không bị thanh địa chỉ / thanh home iPhone che.
+   ============================================================================== */
+@media screen and (max-width: 639px) {
+  .modal-overlay {
+    align-items: flex-end !important;
+    padding: 0 !important;
+  }
+
+  .modal-panel {
+    width: 100% !important;
+    max-width: 100% !important;
+    /* dvh: chiều cao thực khi thanh địa chỉ / bàn phím hiện; vh làm form bị che mất đáy */
+    max-height: 92dvh !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    border-radius: 1.5rem 1.5rem 0 0 !important;
+    border-bottom-width: 0 !important;
+    /* chừa vùng thanh home của iPhone để nút Lưu không bị che */
+    padding-bottom: max(env(safe-area-inset-bottom), 0px);
+    animation: modal-sheet-up 0.22s ease-out;
+  }
+
+  /* Vùng chạm tối thiểu 44px cho ô nhập và nút (khuyến nghị Apple/Google) */
+  .modal-panel input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
+  .modal-panel select {
+    min-height: 44px;
+  }
+  .modal-panel button[type='submit'] {
+    min-height: 44px;
+  }
+
+  /* Ô ngày/giờ trên iOS có độ rộng nội tại lớn → tràn khỏi lưới */
+  .modal-panel input[type='date'],
+  .modal-panel input[type='time'],
+  .modal-panel input[type='datetime-local'],
+  .modal-panel input[type='month'] {
+    min-width: 0;
+    width: 100%;
+    display: block;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  /* Lưới 2 cột chứa ô nhập: ô không được co nhỏ hơn nội dung gây tràn ngang */
+  .modal-panel .grid > * {
+    min-width: 0;
+  }
+}
+
+/* Màn rất hẹp (iPhone SE, Android nhỏ): lưới 3 cột ô nhập → 2 cột cho đủ chỗ gõ */
+@media screen and (max-width: 399px) {
+  .modal-panel .grid-cols-3:has(input:not([type='checkbox']):not([type='radio']), select) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
+/* Chân form (nút Lưu / Hủy) dính ở đáy khung khi cuộn, không bị trôi theo nội dung */
+@media screen and (max-width: 639px) {
+  .modal-panel {
+    --sheet-bg: #ffffff; /* bg-white */
+  }
+  .dark .modal-panel {
+    --sheet-bg: #0f172a; /* dark:bg-slate-900 */
+  }
+  .modal-panel.bg-card {
+    --sheet-bg: var(--card);
+  }
+
+  .modal-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    background-color: var(--sheet-bg) !important;
+    padding-top: 0.75rem;
+    padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));
+    /* Phủ nền sang 2 bên (lề của form) để nội dung cuộn phía sau không lộ ra */
+    box-shadow:
+      -24px 0 0 var(--sheet-bg),
+      24px 0 0 var(--sheet-bg),
+      0 -10px 14px -12px rgba(15, 23, 42, 0.25);
+  }
+  .dark .modal-footer {
+    box-shadow:
+      -24px 0 0 var(--sheet-bg),
+      24px 0 0 var(--sheet-bg),
+      0 -10px 14px -12px rgba(0, 0, 0, 0.6);
+  }
+}
+
+@keyframes modal-sheet-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0.6;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal-panel {
+    animation: none;
+  }
+}

@@ -3,6 +3,7 @@
  * Kết hợp Cloud Firestore (đồng bộ đám mây theo tài khoản) + Cloudflare R2 (lưu tệp vĩnh viễn) + Local Cache
  */
 
+import { getAuthHeaders } from '@/core/firebase/auth/authHeaders';
 import {
   collection,
   doc,
@@ -126,6 +127,7 @@ export async function uploadFileToCloudStorage(
 
   const res = await fetch('/api/media/upload', {
     method: 'POST',
+    headers: await getAuthHeaders(),
     body: formData,
   });
 

@@ -21,6 +21,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   userScalable: false,
+  // Android: bàn phím ảo thu nhỏ vùng nội dung (dvh co lại) thay vì che mất nút Lưu
+  interactiveWidget: "resizes-content",
 };
 
 export const metadata: Metadata = {

@@ -1,5 +1,6 @@
 // app/api/health/parse-document/route.ts
 import { NextRequest, NextResponse } from 'next/server';
+import { requireUser } from '@/core/firebase/admin/apiAuth';
 import { getGeminiServerClient } from '@/core/ai/geminiServer';
 import { DEFAULT_GEMINI_MODEL, FALLBACK_GEMINI_MODELS } from '@/core/ai/types';
 
@@ -55,6 +56,9 @@ LƯU Ý CỰC KỲ QUAN TRỌNG:
    - Tuyệt đối KHÔNG bỏ sót các kết quả CĐHA & Thăm dò chức năng.`;
 
 export async function POST(req: NextRequest) {
+  const authUser = await requireUser(req);
+  if (authUser instanceof NextResponse) return authUser;
+
   try {
     const contentType = req.headers.get('content-type') || '';
     let rawText = '';

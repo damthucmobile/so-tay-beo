@@ -1,6 +1,7 @@
 // app/api/cron/reminders/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb, adminMessaging } from '@/core/firebase/admin';
+import { getEntryTime } from '@/features/teaching-schedule/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,22 +15,7 @@ const DAY_MAP: Record<number, string | null> = {
   0: null, // Chủ nhật
 };
 
-const DEFAULT_PERIOD_TIMES: Record<string, Record<number, { start: string; end: string }>> = {
-  Sáng: {
-    1: { start: '07:15', end: '08:00' },
-    2: { start: '08:05', end: '08:50' },
-    3: { start: '09:05', end: '09:50' },
-    4: { start: '09:55', end: '10:40' },
-    5: { start: '10:45', end: '11:30' },
-  },
-  Chiều: {
-    1: { start: '13:00', end: '13:45' },
-    2: { start: '13:50', end: '14:35' },
-    3: { start: '14:50', end: '15:35' },
-    4: { start: '15:40', end: '16:25' },
-    5: { start: '16:30', end: '17:15' },
-  },
-};
+// Giờ tiết: dùng chung DEFAULT_PERIOD_TIMES / getEntryTime với giao diện và AI (features/teaching-schedule/types.ts)
 
 export async function GET(request: NextRequest) {
   return handleCron(request);
@@ -160,7 +146,8 @@ async function handleCron(request: NextRequest) {
       // C. Kiểm tra nhắc trước giờ vào tiết
       if (!notificationToSend && setting.notifyBeforePeriod && todayEntries.length > 0) {
         for (const entry of todayEntries) {
-          const startTime = DEFAULT_PERIOD_TIMES[entry.session]?.[entry.period]?.start || '07:30';
+          const startTime = getEntryTime(entry).start; // tôn trọng giờ tùy chỉnh của từng tiết
+          if (!/^\d{1,2}:\d{2}$/.test(startTime)) continue;
           const [h, m] = startTime.split(':').map(Number);
           const periodMinutes = h * 60 + m;
           const diffMinutes = periodMinutes - nowTotalMinutes;

@@ -1,11 +1,15 @@
 // app/api/health/seed-sample-records/route.ts
 import { NextRequest, NextResponse } from 'next/server';
+import { requireUser } from '@/core/firebase/admin/apiAuth';
 import fs from 'fs';
 import { HealthMetricValue, HealthRecordDocument } from '@/features/health/types';
 
 export const runtime = 'nodejs';
 
 export async function POST(req: NextRequest) {
+  const authUser = await requireUser(req);
+  if (authUser instanceof NextResponse) return authUser;
+
   try {
     const parsedPath = '/Users/vtit/.gemini/antigravity-ide/brain/161507ca-13c0-4d22-95da-b7fda1d8d590/scratch/all_parsed_documents.json';
     if (!fs.existsSync(parsedPath)) {

@@ -1,11 +1,15 @@
 // app/api/health/sample-documents/route.ts
 import { NextRequest, NextResponse } from 'next/server';
+import { requireUser } from '@/core/firebase/admin/apiAuth';
 import fs from 'fs';
 import path from 'path';
 
 export const runtime = 'nodejs';
 
 export async function GET(req: NextRequest) {
+  const authUser = await requireUser(req);
+  if (authUser instanceof NextResponse) return authUser;
+
   try {
     const docDir = path.join(process.cwd(), '.document');
     if (!fs.existsSync(docDir)) {
@@ -58,6 +62,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const authUser = await requireUser(req);
+  if (authUser instanceof NextResponse) return authUser;
+
   try {
     const { fileName } = await req.json();
     if (!fileName) {

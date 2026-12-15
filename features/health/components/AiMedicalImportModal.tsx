@@ -1,6 +1,7 @@
 // features/health/components/AiMedicalImportModal.tsx
 'use client';
 
+import { getAuthHeaders } from '@/core/firebase/auth/authHeaders';
 import React, { useState, useEffect } from 'react';
 import {
   X,
@@ -182,6 +183,7 @@ export const AiMedicalImportModal: React.FC<AiMedicalImportModalProps> = ({
 
       const res = await fetch('/api/health/parse-document', {
         method: 'POST',
+        headers: await getAuthHeaders(),
         body: formData,
       });
 
@@ -278,8 +280,8 @@ export const AiMedicalImportModal: React.FC<AiMedicalImportModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-sm animate-fadeIn">
-      <div className="relative w-full max-w-4xl max-h-[92vh] flex flex-col rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+    <div className="modal-overlay fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-sm animate-fadeIn">
+      <div className="modal-panel relative w-full max-w-4xl max-h-[92vh] flex flex-col rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="px-5 py-4 sm:px-6 sm:py-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-900/50 shrink-0">
           <div className="flex items-center gap-3">
@@ -747,7 +749,7 @@ export const AiMedicalImportModal: React.FC<AiMedicalImportModalProps> = ({
         </div>
 
         {/* Footer Actions */}
-        <div className="px-5 py-3.5 sm:px-6 sm:py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 flex items-center justify-between shrink-0">
+        <div className="modal-footer px-5 py-3.5 sm:px-6 sm:py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 flex items-center justify-between shrink-0">
           {step === 'review' ? (
             <>
               <button

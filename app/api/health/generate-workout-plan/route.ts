@@ -1,5 +1,6 @@
 // app/api/health/generate-workout-plan/route.ts
 import { NextRequest, NextResponse } from 'next/server';
+import { requireUser } from '@/core/firebase/admin/apiAuth';
 import { getGeminiServerClient } from '@/core/ai/geminiServer';
 import { DEFAULT_GEMINI_MODEL, FALLBACK_GEMINI_MODELS } from '@/core/ai/types';
 
@@ -93,6 +94,9 @@ Yêu cầu xuất ra định dạng JSON CHÍNH XÁC theo cấu trúc sau (khôn
 }`;
 
 export async function POST(req: NextRequest) {
+  const authUser = await requireUser(req);
+  if (authUser instanceof NextResponse) return authUser;
+
   try {
     const body = await req.json();
     const {

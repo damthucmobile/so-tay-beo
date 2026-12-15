@@ -1,5 +1,6 @@
 // app/api/media/upload/route.ts
 import { NextRequest, NextResponse } from 'next/server';
+import { requireUser } from '@/core/firebase/admin/apiAuth';
 import { R2Service } from '@/core/cloudflare';
 import { MediaFolder } from '@/core/cloudflare/types';
 
@@ -12,6 +13,9 @@ export const maxDuration = 60;
  * Tránh 100% lỗi CORS của trình duyệt khi upload trực tiếp vào endpoint R2
  */
 export async function POST(req: NextRequest) {
+  const authUser = await requireUser(req);
+  if (authUser instanceof NextResponse) return authUser;
+
   try {
     if (!R2Service.isConfigured()) {
       return NextResponse.json(
@@ -27,7 +31,7 @@ export async function POST(req: NextRequest) {
     const formData = await req.formData();
     const file = formData.get('file') as File | null;
     const folder = (formData.get('folder') as MediaFolder) || 'travel';
-    const userId = (formData.get('userId') as string) || undefined;
+    const userId = authUser.uid; // không tin userId gửi từ client
 
     if (!file) {
       return NextResponse.json(

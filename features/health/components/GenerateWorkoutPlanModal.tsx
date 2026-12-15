@@ -1,6 +1,7 @@
 // features/health/components/GenerateWorkoutPlanModal.tsx
 'use client';
 
+import { getAuthHeaders } from '@/core/firebase/auth/authHeaders';
 import React, { useState } from 'react';
 import {
   X,
@@ -130,7 +131,7 @@ export const GenerateWorkoutPlanModal: React.FC<GenerateWorkoutPlanModalProps> =
     try {
       const response = await fetch('/api/health/generate-workout-plan', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(await getAuthHeaders()) },
         body: JSON.stringify({
           metrics,
           checkupSessions,
@@ -179,8 +180,8 @@ export const GenerateWorkoutPlanModal: React.FC<GenerateWorkoutPlanModalProps> =
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
-      <div className="relative w-full max-w-xl rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+    <div className="modal-overlay fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
+      <div className="modal-panel relative w-full max-w-xl rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/50">
           <div className="flex items-center gap-2.5">
@@ -347,7 +348,7 @@ export const GenerateWorkoutPlanModal: React.FC<GenerateWorkoutPlanModalProps> =
         </div>
 
         {/* Footer */}
-        <div className="px-5 sm:px-6 py-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/50 flex items-center justify-between">
+        <div className="modal-footer px-5 sm:px-6 py-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/50 flex items-center justify-between">
           <button
             type="button"
             onClick={onClose}

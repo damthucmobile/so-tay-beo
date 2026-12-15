@@ -4,6 +4,7 @@
  * Sử dụng Presigned URL để upload trực tiếp, có thanh đo % tiến trình (progress)
  */
 
+import { getAuthHeaders } from '@/core/firebase/auth/authHeaders';
 import { MediaFolder, DirectClientUploadProgress } from './types';
 
 export interface ClientUploadOptions {
@@ -28,6 +29,8 @@ export async function uploadFileToR2(
 
   // Sử dụng endpoint nội bộ /api/media/upload để loại bỏ 100% lỗi CORS
   // Đồng thời sử dụng XMLHttpRequest để hiển thị thanh đo tiến trình % tải lên
+  const authHeaders = await getAuthHeaders();
+
   return new Promise<ClientUploadResult>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const formData = new FormData();
@@ -38,6 +41,7 @@ export async function uploadFileToR2(
     }
 
     xhr.open('POST', '/api/media/upload', true);
+    Object.entries(authHeaders).forEach(([k, v]) => xhr.setRequestHeader(k, v));
 
     if (xhr.upload && onProgress) {
       xhr.upload.onprogress = (event) => {

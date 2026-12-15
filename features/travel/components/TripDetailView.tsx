@@ -1238,8 +1238,8 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
       {/* ==================================================================== */}
       {/* Modal thêm hoạt động lịch trình */}
       {showAddActivityModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md animate-fadeIn">
-          <div className="relative w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 space-y-4">
+        <div className="modal-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md animate-fadeIn">
+          <div className="modal-panel relative w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
                 Thêm Hoạt Động (Ngày {selectedDayNumber})
@@ -1327,7 +1327,7 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
                 />
               </div>
 
-              <div className="pt-2 flex justify-end gap-2">
+              <div className="modal-footer pt-2 flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setShowAddActivityModal(false)}
@@ -1349,8 +1349,8 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
 
       {/* Modal Tải ảnh lên chuyến đi */}
       {showUploadMediaModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md animate-fadeIn">
-          <div className="relative w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 space-y-4">
+        <div className="modal-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md animate-fadeIn">
+          <div className="modal-panel relative w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <Camera className="w-5 h-5 text-cyan-500" />

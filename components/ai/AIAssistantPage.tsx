@@ -45,6 +45,7 @@ import {
 } from 'lucide-react';
 import {
   useGeminiAI,
+  useAIAgent,
   gemini,
   promptTemplates,
   getCustomUserApiKey,
@@ -71,16 +72,10 @@ import {
   deleteAIChatSession,
   autoSyncLocalSessionsToCloud,
 } from '@/core';
-import { useAuth } from '@/core/firebase';
+import { useAuth, auth } from '@/core/firebase';
 import { useTeachingScheduleStore } from '@/features/teaching-schedule/stores/useTeachingScheduleStore';
-import { useClassManager } from '@/features/class/hooks/useClassManager';
-import { useScheduleManager } from '@/features/schedule/hooks/useScheduleManager';
-import { useIncomeManager } from '@/features/income/hooks/useIncomeManager';
 import { useTravelStore } from '@/features/travel/stores/useTravelStore';
 import { useSpendingStore } from '@/features/spending/stores/useSpendingStore';
-import { useHealthStore } from '@/features/health/stores/useHealthStore';
-import { NutritionService } from '@/features/health/services/nutritionService';
-import { MealPlan } from '@/features/health/types';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { NavTabId } from '../layout/Sidebar';
 
@@ -91,37 +86,6 @@ interface AIAssistantPageProps {
 export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab }) => {
   const { user } = useAuth();
   const { timetable, selectedTeacher, myTeacher } = useTeachingScheduleStore();
-  const { classes, students, schedulePatterns, sessions: classSessions } = useClassManager(user?.uid);
-  const { appointments, customers } = useScheduleManager(user?.uid);
-  const { transactions } = useIncomeManager(user?.uid);
-  const { trips, fetchTrips } = useTravelStore();
-  const { expenses, monthlyBudget, customCategories, initStore: initSpendingStore } = useSpendingStore();
-  const {
-    records: healthRecords,
-    metrics: healthMetrics,
-    checkupSessions: healthCheckupSessions,
-    initStore: initHealthStore,
-  } = useHealthStore();
-
-  const [mealPlans, setMealPlans] = useState<MealPlan[]>(() => {
-    return NutritionService.getLocalCache().mealPlans;
-  });
-
-  useEffect(() => {
-    if (user?.uid) {
-      fetchTrips(user.uid);
-      const unsubSpending = initSpendingStore(user.uid);
-      const unsubHealth = initHealthStore(user.uid);
-      const unsubPlans = NutritionService.subscribeMealPlans(user.uid, (plans) => {
-        setMealPlans(plans);
-      });
-      return () => {
-        unsubSpending();
-        unsubHealth();
-        unsubPlans();
-      };
-    }
-  }, [user?.uid, fetchTrips, initSpendingStore, initHealthStore]);
 
   const [selectedScope, setSelectedScope] = useState<AIContextScope>('auto');
   const [isScopeMenuOpen, setIsScopeMenuOpen] = useState(false);
@@ -317,7 +281,7 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
     return CONTEXT_SCOPE_OPTIONS.find((o) => o.id === selectedScope) || CONTEXT_SCOPE_OPTIONS[0];
   }, [selectedScope]);
 
-  // Chuẩn bị dữ liệu ngữ cảnh toàn hệ thống cho AI Agent
+  // Chuẩn bị dữ liệu ngữ cảnh nhẹ cho trường hợp fallback client-side
   const contextData: GlobalAppContextData = useMemo(() => ({
     user: {
       name: user?.displayName || myTeacher || selectedTeacher || 'Thầy/Cô',
@@ -326,42 +290,28 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
     timetable,
     selectedTeacher,
     myTeacher,
-    classes,
-    students,
-    schedulePatterns,
-    sessions: classSessions,
-    appointments,
-    customers,
-    transactions,
-    trips,
-    expenses,
-    customCategories,
-    monthlyBudget,
-    healthRecords,
-    healthMetrics,
-    checkupSessions: healthCheckupSessions,
-    mealPlans,
-    activeMealPlan: mealPlans[0] || null,
+    classes: [],
+    students: [],
+    schedulePatterns: [],
+    sessions: [],
+    appointments: [],
+    customers: [],
+    transactions: [],
+    trips: [],
+    expenses: [],
+    customCategories: [],
+    monthlyBudget: null,
+    healthRecords: [],
+    healthMetrics: [],
+    checkupSessions: [],
+    mealPlans: [],
+    activeMealPlan: null,
   }), [
-    user,
+    user?.displayName,
+    user?.email,
     timetable,
     selectedTeacher,
     myTeacher,
-    classes,
-    students,
-    schedulePatterns,
-    classSessions,
-    appointments,
-    customers,
-    transactions,
-    trips,
-    expenses,
-    customCategories,
-    monthlyBudget,
-    healthRecords,
-    healthMetrics,
-    healthCheckupSessions,
-    mealPlans,
   ]);
 
   // Xây dựng system prompt đa bối cảnh cho AI Agent
@@ -371,7 +321,7 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
 
   const {
     isLoading,
-    error,
+    error: clientError,
     chatMessages,
     setChatMessages,
     sendMessage,
@@ -380,8 +330,14 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
     model: selectedModel as any,
   });
 
-  const [isRouting, setIsRouting] = useState(false);
-  const isBusy = isLoading || isRouting;
+  const {
+    sendAgentMessage,
+    isPending: isAgentPending,
+    error: agentError,
+  } = useAIAgent();
+
+  const isBusy = isLoading || isAgentPending;
+  const error = agentError || clientError;
 
   const scopeSuggestions = useMemo(() => {
     switch (selectedScope) {
@@ -493,7 +449,6 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
     };
 
     setChatMessages((prev) => [...prev, optimisticUserMsg]);
-    setIsRouting(true);
     setInputText('');
     setAttachments([]);
 
@@ -507,59 +462,79 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
     }
 
     const hasAttachments = currentAttachments.length > 0;
+    let res: string | null = null;
+    let finalModelText = '';
 
     // =========================================================================
-    // TẦNG 1: AI CONTEXT ROUTER (Thực hiện ngầm trong khi tin nhắn đã hiển thị)
+    // TẦNG 1: GỌI PERSONAL AI AGENT 2.0 QUA REACT QUERY HOOK (useAIAgent)
     // =========================================================================
-    let dynamicInstruction = '';
     try {
-      if (selectedScope === 'auto' || !selectedScope) {
-        const decision = await routeContextWithAI(text, hasAttachments);
-        dynamicInstruction = buildSystemContextPrompt(selectedScope, contextData, decision, hasAttachments);
-      } else {
-        dynamicInstruction = buildSystemContextPrompt(selectedScope, contextData, text, hasAttachments);
+      const agentRes = await sendAgentMessage({
+        query: text,
+        history: priorMessages,
+        attachments: currentAttachments,
+        sessionId: currentSessionId,
+        teacherName: myTeacher || selectedTeacher || user?.displayName || undefined,
+        model: selectedModel,
+      });
+
+      if (agentRes) {
+        res = agentRes.rawContent;
+        finalModelText = agentRes.finalText;
       }
-    } catch (err) {
-      console.warn('Lỗi Tầng 1 AI Router, sử dụng fallback prompt:', err);
-      dynamicInstruction = buildSystemContextPrompt(selectedScope, contextData, undefined, hasAttachments);
-    } finally {
-      setIsRouting(false);
+    } catch (agentErr) {
+      console.warn('[AIAssistantPage] useAIAgent error, chuyển sang client fallback:', agentErr);
     }
 
     // =========================================================================
-    // TẦNG 2: AI REASONING & GENERATION (Sinh câu trả lời sâu sắc theo đúng ngữ cảnh)
+    // TẦNG 2: FALLBACK CLIENT CHAT (Chỉ chạy khi Agent 2.0 gặp lỗi hoặc offline)
     // =========================================================================
-    const res = await sendMessage(text, {
-      systemInstruction: dynamicInstruction,
-      model: selectedModel as any,
-      attachments: currentAttachments,
-      skipAppendUserMessage: true,
-      customUserMessage: optimisticUserMsg,
-    });
-
-    if (res) {
-      // 1. Phân tích và thực thi các hành động dữ liệu do AI Agent yêu cầu
-      const { cleanContent, commands } = extractAgentActions(res);
-      let actionNotification = '';
-
-      if (commands.length > 0) {
-        for (const cmd of commands) {
-          const actionResult = await executeAgentAction(cmd, user?.uid);
-          if (actionResult.success) {
-            actionNotification += `\n\n> ✅ **Hệ thống xác nhận:** ${actionResult.message}`;
-          } else {
-            actionNotification += `\n\n> ⚠️ **Thông báo:** ${actionResult.message}`;
-          }
+    if (!res) {
+      let dynamicInstruction = '';
+      try {
+        if (selectedScope === 'auto' || !selectedScope) {
+          const decision = await routeContextWithAI(text, hasAttachments);
+          dynamicInstruction = buildSystemContextPrompt(selectedScope, contextData, decision, hasAttachments);
+        } else {
+          dynamicInstruction = buildSystemContextPrompt(selectedScope, contextData, text, hasAttachments);
         }
-        // Làm mới dữ liệu chuyến đi và chi tiêu
-        if (user?.uid) {
-          fetchTrips(user.uid);
-          initSpendingStore(user.uid);
-        }
+      } catch (err) {
+        console.warn('Lỗi Fallback Client Router:', err);
+        dynamicInstruction = buildSystemContextPrompt(selectedScope, contextData, undefined, hasAttachments);
       }
 
-      const finalModelText = (cleanContent || res) + actionNotification;
+      res = await sendMessage(text, {
+        systemInstruction: dynamicInstruction,
+        model: selectedModel as any,
+        attachments: currentAttachments,
+        skipAppendUserMessage: true,
+        customUserMessage: optimisticUserMsg,
+      });
 
+      if (res) {
+        const { cleanContent, commands } = extractAgentActions(res);
+        let actionNotification = '';
+
+        if (commands.length > 0) {
+          for (const cmd of commands) {
+            const actionResult = await executeAgentAction(cmd, user?.uid);
+            if (actionResult.success) {
+              actionNotification += `\n\n> ✅ **Hệ thống xác nhận:** ${actionResult.message}`;
+            } else {
+              actionNotification += `\n\n> ⚠️ **Thông báo:** ${actionResult.message}`;
+            }
+          }
+          if (user?.uid) {
+            useTravelStore.getState().fetchTrips(user.uid);
+            useSpendingStore.getState().initStore(user.uid);
+          }
+        }
+
+        finalModelText = (cleanContent || res) + actionNotification;
+      }
+    }
+
+    if (res && finalModelText) {
       const modelMsg: ChatMessage = {
         id: `model_${Date.now()}`,
         role: 'model',
@@ -569,8 +544,11 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
 
       // Cập nhật lại model message cuối cùng trong chatMessages để loại bỏ code block và gắn xác nhận
       setChatMessages((prev) => {
-        const withoutLast = prev.slice(0, -1);
-        return [...withoutLast, modelMsg];
+        const last = prev[prev.length - 1];
+        if (last && last.role === 'model') {
+          return [...prev.slice(0, -1), modelMsg];
+        }
+        return [...prev, modelMsg];
       });
 
       const newMessages = [...priorMessages, optimisticUserMsg, modelMsg];
@@ -602,7 +580,7 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
         setAttachments(currentAttachments);
       }
     }
-  };
+};
 
   const handleSaveApiKey = () => {
     setCustomUserApiKey(customKey);
@@ -981,8 +959,8 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
                     <div className="flex items-center gap-2">
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
                       <span>
-                        {isRouting
-                          ? 'Trí tuệ nhân tạo đang phân tích bối cảnh & tra cứu dữ liệu...'
+                        {isAgentPending
+                          ? 'Trợ lý AI Agent 2.0 đang phân tích dữ liệu đa phân hệ & xử lý...'
                           : 'Trợ lý AI đang suy luận và xử lý câu trả lời...'}
                       </span>
                     </div>

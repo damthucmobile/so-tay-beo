@@ -132,3 +132,145 @@ export type AIActionType =
   | 'generate-json'
   | 'chat'
   | 'analyze-image';
+
+// ==============================================================================
+// V4 SPECIFICATION TYPE DEFINITIONS (PERSONAL AI AGENT 2.0)
+// ==============================================================================
+
+export interface ServerRequestContext {
+  uid: string;
+  /** Email đã xác thực (một số dữ liệu cũ dùng email làm userId) */
+  email?: string;
+  sessionId: string;
+  requestId: string;
+  timezone: string;
+  locale: string;
+  authTime?: number;
+}
+
+export interface AgentRequestScope {
+  requestId: string;
+  userId: string;
+  sessionId: string;
+
+  startedAt: number;
+  deadlineAt: number;
+
+  maxToolCalls: number;
+  maxIterations: number;
+
+  usedToolCalls: number;
+  usedIterations: number;
+
+  status: 'active' | 'completed' | 'failed' | 'timeout';
+}
+
+export interface ContextFact<T = unknown> {
+  id: string;
+  module: string;
+  source: string;
+
+  type: 'string' | 'number' | 'boolean' | 'date' | 'object';
+
+  value: T;
+
+  createdAt?: number;
+  relevanceScore?: number;
+
+  metadata?: Record<string, unknown>;
+}
+
+export interface RetrievalPlanResult {
+  intent: string;
+
+  modules: string[];
+
+  queries: Array<{
+    module: string;
+    operation: string;
+    params: Record<string, unknown>;
+    limit: number;
+  }>;
+
+  requiresMemory: boolean;
+  requiresConversationHistory: boolean;
+
+  confidence: number;
+}
+
+export interface VerifiedToolDefinition {
+  name: string;
+  description: string;
+
+  category: 'read' | 'calculate' | 'write' | 'destructive';
+
+  requiresConfirmation: boolean;
+
+  inputSchema: Record<string, unknown>;
+
+  execute: (
+    params: Record<string, unknown>,
+    context: ServerRequestContext,
+  ) => Promise<unknown>;
+}
+
+export interface ToolExecutionRecord {
+  operationId: string;
+
+  requestId: string;
+  userId: string;
+
+  action: string;
+  paramsHash: string;
+
+  status:
+    | 'pending'
+    | 'awaiting_confirmation'
+    | 'running'
+    | 'completed'
+    | 'failed';
+
+  result?: unknown;
+  error?: string;
+
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface VerificationReport {
+  verified: boolean;
+
+  usedFactIds: string[];
+  missingFactIds: string[];
+
+  errors: string[];
+
+  checkedAt: number;
+}
+
+export type MemoryStatus =
+  | 'pending'
+  | 'confirmed'
+  | 'rejected'
+  | 'expired';
+
+export interface MemoryItem {
+  id: string;
+  userId: string;
+
+  content: string;
+
+  category: string;
+
+  status: MemoryStatus;
+
+  source: 'user' | 'conversation' | 'system';
+
+  confidence: number;
+
+  createdAt: number;
+  updatedAt: number;
+
+  expiresAt?: number;
+}
+
