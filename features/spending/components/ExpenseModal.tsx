@@ -355,8 +355,8 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
           </div>
 
           {/* Ngày & Giờ */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
+          <div className="grid grid-cols-5 gap-3">
+            <div className="col-span-3 space-y-1.5">
               <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
                 <Calendar className={`h-3.5 w-3.5 ${type === 'income' ? 'text-emerald-500' : 'text-primary'}`} />
                 {type === 'income' ? 'Ngày nhận' : 'Ngày chi'}
@@ -365,11 +365,11 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="h-10 text-sm"
+                className="h-10 text-sm whitespace-nowrap"
               />
             </div>
 
-            <div className="space-y-1.5">
+            <div className="col-span-2 space-y-1.5">
               <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
                 <Clock className={`h-3.5 w-3.5 ${type === 'income' ? 'text-emerald-500' : 'text-primary'}`} />
                 Thời gian
@@ -389,23 +389,19 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
               <CreditCard className={`h-3.5 w-3.5 ${type === 'income' ? 'text-emerald-500' : 'text-primary'}`} />
               {type === 'income' ? 'Tài khoản / Kênh nhận tiền' : 'Phương thức thanh toán'}
             </label>
-            <div className="grid grid-cols-2 gap-2">
-              {PAYMENT_METHODS.map((pm) => (
-                <button
-                  type="button"
-                  key={pm.id}
-                  onClick={() => setPaymentMethod(pm.id)}
-                  className={`px-3 py-2 text-xs rounded-xl border text-left transition-colors ${
-                    paymentMethod === pm.id
-                      ? type === 'income'
-                        ? 'border-emerald-500 ring-1 ring-emerald-500 bg-emerald-500/10 font-medium text-emerald-600 dark:text-emerald-400'
-                        : 'border-primary ring-1 ring-primary bg-primary/10 font-medium text-primary'
-                      : 'border-border/60 hover:bg-muted/40 text-muted-foreground'
-                  }`}
-                >
-                  {pm.label}
-                </button>
-              ))}
+            <div className="relative">
+              <select
+                value={paymentMethod}
+                onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                className={`w-full appearance-none rounded-xl border border-border/60 bg-background pl-3.5 pr-9 py-2.5 text-sm font-medium text-foreground focus:outline-none focus:ring-2 ${type === 'income' ? 'focus:ring-emerald-500/40 focus:border-emerald-500' : 'focus:ring-primary/40 focus:border-primary'}`}
+              >
+                {PAYMENT_METHODS.map((pm) => (
+                  <option key={pm.id} value={pm.id}>
+                    {pm.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             </div>
           </div>
 
