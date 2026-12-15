@@ -13,6 +13,7 @@ import {
   Loader2,
   ArrowDownLeft,
   ArrowUpRight,
+  ChevronDown,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import {
@@ -289,57 +290,49 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
               <Tag className={`h-3.5 w-3.5 ${type === 'income' ? 'text-emerald-500' : 'text-primary'}`} />
               {type === 'income' ? 'Danh mục thu nhập' : 'Danh mục chi tiêu'} <span className="text-destructive">*</span>
             </label>
-            <div className="grid grid-cols-3 gap-2 max-h-52 overflow-y-auto pr-1">
-              {filteredCategories.map((cat) => {
-                const isSelected = category === cat.id;
-
+            {(() => {
+                const selectedCat = filteredCategories.find((c) => c.id === category);
                 return (
-                  <button
-                    type="button"
-                    key={cat.id}
-                    onClick={() => setCategory(cat.id)}
-                    className={`flex items-center gap-2 p-2.5 rounded-xl border text-left transition-all ${
-                      isSelected
-                        ? type === 'income'
-                          ? 'border-emerald-500 ring-1 ring-emerald-500 bg-emerald-500/10 shadow-xs'
-                          : 'border-primary ring-1 ring-primary bg-primary/10 shadow-xs'
-                        : 'border-border/60 hover:bg-muted/40'
-                    }`}
-                  >
-                    <div
-                      className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0 shadow-xs"
-                      style={{ backgroundColor: cat.color }}
-                    >
-                      <CategoryIcon name={cat.iconName} className="h-3.5 w-3.5" />
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1 min-w-0">
+                      <div
+                        className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center text-white shadow-xs"
+                        style={{ backgroundColor: selectedCat?.color || (type === 'income' ? '#10b981' : '#6366f1') }}
+                      >
+                        <CategoryIcon name={selectedCat?.iconName || 'Tag'} className="h-3.5 w-3.5" />
+                      </div>
+                      <select
+                        value={selectedCat ? category : ''}
+                        onChange={(e) => setCategory(e.target.value)}
+                        className={`w-full appearance-none rounded-xl border border-border/60 bg-background pl-12 pr-9 py-2.5 text-sm font-medium text-foreground focus:outline-none focus:ring-2 ${type === 'income' ? 'focus:ring-emerald-500/40 focus:border-emerald-500' : 'focus:ring-primary/40 focus:border-primary'}`}
+                      >
+                        {!selectedCat && (
+                          <option value="" disabled>
+                            -- Chọn danh mục {type === 'income' ? 'thu nhập' : 'chi tiêu'} --
+                          </option>
+                        )}
+                        {filteredCategories.map((cat) => (
+                          <option key={cat.id} value={cat.id}>
+                            {cat.label}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                     </div>
-                    <span className="text-xs font-medium truncate text-foreground">
-                      {cat.label}
-                    </span>
-                  </button>
-                );
-              })}
-
-              {onOpenCreateCategory && (
-                <button
-                  type="button"
-                  onClick={() => onOpenCreateCategory(type)}
-                  className={`flex items-center gap-2 p-2.5 rounded-xl border border-dashed transition-all text-left group ${
-                    type === 'income'
-                      ? 'border-emerald-500/40 hover:border-emerald-500 bg-emerald-500/5 hover:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                      : 'border-primary/40 hover:border-primary bg-primary/5 hover:bg-primary/10 text-primary'
-                  }`}
-                >
-                  <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
-                    type === 'income'
-                      ? 'bg-emerald-500/10 group-hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'
-                      : 'bg-primary/10 group-hover:bg-primary/20 text-primary'
-                  }`}>
-                    <Plus className="h-3.5 w-3.5" />
+                    {onOpenCreateCategory && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenCreateCategory(type)}
+                        title={type === 'income' ? 'Thêm danh mục thu nhập' : 'Thêm danh mục chi tiêu'}
+                        aria-label={type === 'income' ? 'Thêm danh mục thu nhập' : 'Thêm danh mục chi tiêu'}
+                        className={`shrink-0 h-11 w-11 rounded-xl border border-dashed flex items-center justify-center transition-all ${type === 'income' ? 'border-emerald-500/40 hover:border-emerald-500 bg-emerald-500/5 hover:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'border-primary/40 hover:border-primary bg-primary/5 hover:bg-primary/10 text-primary'}`}
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    )}
                   </div>
-                  <span className="text-xs font-semibold truncate">+ Thêm mới</span>
-                </button>
-              )}
-            </div>
+                );
+            })()}
           </div>
 
           {/* Mô tả / Nội dung chi hoặc thu */}
