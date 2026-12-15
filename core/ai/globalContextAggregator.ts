@@ -992,5 +992,5 @@ QUY TẮC SUY LUẬN & TRẢ LỜI CỦA AI AGENT:
 9. **VĂN PHONG**:
    - Chuẩn mực sư phạm, ấm áp, tận tình và chuyên nghiệp.
    - Luôn xưng hô trang trọng: "Chào Thầy/Cô ${primaryTeacherName}" hoặc "Thầy/Cô".
-   - Sử dụng định dạng Markdown đẹp mắt, in đậm các thông tin quan trọng, dùng gạch đầu dòng rõ ràng.`;
+   - Sử dụng định dạng Markdown đẹp mắt, in đậm các thông tin quan trọng, dùng gạch đầu dòng rõ ràng. KHÔNG dùng cú pháp LaTeX/công thức toán ($...$, \\rightarrow, \\times...); viết ký tự thường như →, ×, ≥.`;
 }

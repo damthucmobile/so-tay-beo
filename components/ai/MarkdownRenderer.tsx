@@ -8,6 +8,44 @@ interface MarkdownRendererProps {
   isUser?: boolean;
 }
 
+/** Ký hiệu LaTeX hay gặp → Unicode (AI đôi khi trả về `$\rightarrow$`). */
+const LATEX_SYMBOLS: Record<string, string> = {
+  rightarrow: '→', Rightarrow: '⇒', to: '→', longrightarrow: '⟶', Longrightarrow: '⟹',
+  leftarrow: '←', Leftarrow: '⇐', gets: '←', leftrightarrow: '↔', Leftrightarrow: '⇔',
+  uparrow: '↑', downarrow: '↓', mapsto: '↦',
+  times: '×', div: '÷', cdot: '·', pm: '±', mp: '∓',
+  leq: '≤', le: '≤', geq: '≥', ge: '≥', neq: '≠', ne: '≠', approx: '≈', sim: '∼', equiv: '≡',
+  infty: '∞', degree: '°', circ: '°', checkmark: '✓', star: '★', bullet: '•', ldots: '…', dots: '…', cdots: '⋯',
+  sum: '∑', sqrt: '√', Delta: 'Δ', alpha: 'α', beta: 'β', mu: 'μ', pi: 'π', sigma: 'σ', percent: '%',
+};
+
+function replaceLatexCommands(expr: string): string {
+  return expr
+    .replace(/\\text\{([^}]*)\}/g, '$1')
+    .replace(/\\frac\{([^}]*)\}\{([^}]*)\}/g, '$1/$2')
+    .replace(/\\([A-Za-z]+)/g, (m, name: string) => LATEX_SYMBOLS[name] ?? m)
+    .replace(/\\%/g, '%')
+    .replace(/\^\{?\\?circ\}?/g, '°')
+    .replace(/[{}]/g, '')
+    .replace(/\\,|\;|\\ /g, ' ');
+}
+
+/** Chuyển `$...$` / `$$...$$` chứa lệnh LaTeX sang ký tự thường; bỏ qua khối code. */
+export function normalizeLatex(content: string): string {
+  if (!content.includes('\\')) return content;
+  return content
+    .split(/(```[\s\S]*?```|`[^`\n]*`)/g)
+    .map((part, idx) => {
+      if (idx % 2 === 1) return part; // code giữ nguyên
+      return part
+        .replace(/\$\$([^$]*\\[^$]*)\$\$/g, (_m, e: string) => replaceLatexCommands(e).trim())
+        .replace(/\$([^$\n]*\\[^$\n]*)\$/g, (_m, e: string) => replaceLatexCommands(e).trim())
+        .replace(/\\(rightarrow|Rightarrow|leftarrow|Leftarrow|leftrightarrow|Leftrightarrow|times|leq|geq|neq|approx)\b/g,
+          (_m, n: string) => LATEX_SYMBOLS[n]);
+    })
+    .join('');
+}
+
 /**
  * Xử lý chuỗi nội dung inline: **in đậm**, *in nghiêng*, `code`, link
  */
@@ -100,11 +138,12 @@ function renderInline(text: string, isUser = false): React.ReactNode {
  * Component hiển thị Markdown trực quan, tối ưu phong cách shadcn / monochrome
  */
 export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
-  content,
+  content: rawContent,
   className = '',
   isUser = false,
 }) => {
-  if (!content) return null;
+  if (!rawContent) return null;
+  const content = isUser ? rawContent : normalizeLatex(rawContent);
 
   // Nếu là tin nhắn của user và ngắn, render nhanh
   if (isUser && !content.includes('**') && !content.includes('```') && !content.includes('\n')) {

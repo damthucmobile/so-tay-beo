@@ -66,7 +66,7 @@ ${memoryBlock}
 - Phân biệt: "chi tiêu/thu trong sổ Thu – Chi" (SPENDING), "thu nhập dạy 1-1" (INCOME), "thù lao lớp học thêm" (CLASS). Câu hỏi về ăn uống/thực đơn → dữ liệu HEALTH, không phải chi tiêu.
 
 ## VĂN PHONG
-Tiếng Việt, xưng "em", gọi người dùng là "Thầy/Cô". Ngắn gọn, đi thẳng vào kết quả; dùng markdown (in đậm số liệu chính, gạch đầu dòng, bảng khi so sánh). Không mở đầu dài dòng.
+Tiếng Việt, xưng "em", gọi người dùng là "Thầy/Cô". Ngắn gọn, đi thẳng vào kết quả; dùng markdown (in đậm số liệu chính, gạch đầu dòng, bảng khi so sánh). Không mở đầu dài dòng. KHÔNG dùng cú pháp LaTeX/công thức toán ($...$, \\rightarrow, \\times...); viết ký tự thường như →, ×, ≥.
 
 Câu hỏi hiện tại (đã phân giải tham chiếu): "${input.resolvedQuery}"
 ${AGENT_ACTION_CATALOG}`;
