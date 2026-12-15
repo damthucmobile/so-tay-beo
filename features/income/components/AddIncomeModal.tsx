@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { DollarSign, X } from 'lucide-react';
+import { ChevronDown, DollarSign, X } from 'lucide-react';
 import { CurrencyInput } from '@/components/ui/CurrencyInput';
 import { IncomeTransaction } from '../types';
 
@@ -104,7 +104,7 @@ export const AddIncomeModal: React.FC<AddIncomeModalProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="text-xs font-medium text-slate-700 dark:text-slate-300 block mb-1">
                 Số tiền (VNĐ) <span className="text-red-500">*</span>
@@ -133,29 +133,20 @@ export const AddIncomeModal: React.FC<AddIncomeModalProps> = ({
             <label className="text-xs font-medium text-slate-700 dark:text-slate-300 block mb-1">
               Trạng thái thanh toán
             </label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setStatus('Đã trả')}
-                className={`py-2 px-3 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+            <div className="relative">
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value as 'Đã trả' | 'Chờ')}
+                className={`w-full appearance-none pl-3.5 pr-9 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold focus:outline-none focus:border-amber-500 ${
                   status === 'Đã trả'
-                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400 font-bold'
-                    : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-400'
+                    : 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-400'
                 }`}
               >
-                ✓ Đã thanh toán
-              </button>
-              <button
-                type="button"
-                onClick={() => setStatus('Chờ')}
-                className={`py-2 px-3 rounded-xl text-xs font-semibold border transition cursor-pointer ${
-                  status === 'Chờ'
-                    ? 'bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-400 font-bold'
-                    : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                ⏳ Chờ thanh toán
-              </button>
+                <option value="Đã trả">✓ Đã thanh toán</option>
+                <option value="Chờ">⏳ Chờ thanh toán</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 opacity-60" />
             </div>
           </div>
 
