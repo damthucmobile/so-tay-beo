@@ -161,6 +161,6 @@ Phía client: `getAuthHeaders()` (`core/firebase/auth/authHeaders.ts`) lấy ID 
 
 1. ✅ Đã sửa 15/12/2026: các route riêng tư không xác thực (xem §9).
 2. 🟠 `/api/zalo/webhook` không kiểm tra chữ ký của Zalo: có thể bị giả mạo để gán SĐT với tài khoản Zalo khác.
-3. 🟠 Cron bỏ qua xác thực khi chưa đặt `CRON_SECRET`.
+3. ✅ (Đã sửa) Cron từ chối (503) khi chưa đặt `CRON_SECRET`; so sánh secret bằng `timingSafeEqual`.
 4. 🟠 `family_events`, `education_goals`: thiếu hằng số và rule chủ sở hữu.
 5. `README.md` vẫn là mẫu create-next-app; còn biến `REACT_APP_*` thừa từ bản cũ.

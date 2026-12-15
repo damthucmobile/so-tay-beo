@@ -1,4 +1,5 @@
 // app/api/cron/reminders/route.ts
+import { isValidCronRequest } from '@/core/firebase/admin/apiAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb, adminMessaging } from '@/core/firebase/admin';
 import { getEntryTime } from '@/features/teaching-schedule/types';
@@ -26,13 +27,13 @@ export async function POST(request: NextRequest) {
 }
 
 async function handleCron(request: NextRequest) {
-  // 1. Xác thực bảo mật CRON_SECRET (nếu có cấu hình)
-  const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret) {
-    const authHeader = request.headers.get('authorization');
-    if (authHeader !== `Bearer ${cronSecret}`) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+  // 1. Xác thực CRON_SECRET — bắt buộc. Thiếu secret thì từ chối (fail closed).
+  if (!process.env.CRON_SECRET) {
+    console.error('[cron/reminders] CRON_SECRET chưa được cấu hình — từ chối yêu cầu.');
+    return NextResponse.json({ error: 'Cron chưa được cấu hình' }, { status: 503 });
+  }
+  if (!isValidCronRequest(request)) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   if (!adminDb) {

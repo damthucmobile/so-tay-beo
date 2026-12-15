@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyAuthToken } from '@/core/ai/server/authGuard';
 
@@ -26,11 +27,23 @@ export async function requireUser(
 export async function requireUserOrCron(
   req: NextRequest
 ): Promise<{ uid?: string; isCron: boolean } | NextResponse> {
-  const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret && req.headers.get('authorization') === `Bearer ${cronSecret}`) {
+  if (isValidCronRequest(req)) {
     return { isCron: true };
   }
   const user = await requireUser(req);
   if (user instanceof NextResponse) return user;
   return { uid: user.uid, isCron: false };
+}
+
+/**
+ * Kiểm tra header `Authorization: Bearer ${CRON_SECRET}` (so sánh thời gian hằng).
+ * Trả về false nếu CRON_SECRET chưa được cấu hình — không bao giờ mở cửa khi thiếu secret.
+ */
+export function isValidCronRequest(req: NextRequest): boolean {
+  const cronSecret = process.env.CRON_SECRET;
+  if (!cronSecret) return false;
+  const header = req.headers.get('authorization') || '';
+  const a = Buffer.from(header);
+  const b = Buffer.from(`Bearer ${cronSecret}`);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
