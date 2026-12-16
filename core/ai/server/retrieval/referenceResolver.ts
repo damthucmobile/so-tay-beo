@@ -19,6 +19,21 @@ export interface ResolvedReferenceResult {
 }
 
 /**
+ * "tháng 11", "tháng 11/2025", "t11", "tháng 3 năm 2025" → YYYY-MM.
+ * Không có năm: lấy lần gần nhất đã qua hoặc đang diễn ra (tháng 11 khi đang ở tháng 12 → năm nay;
+ * tháng 12 khi đang ở tháng 1 → năm ngoái).
+ */
+export function parseExplicitMonth(lower: string, now: Date = new Date()): string | null {
+  const m = lower.match(/(?:tháng|thang|\bt)\s*(\d{1,2})(?:\s*(?:\/|-|năm|nam)\s*(\d{4}))?(?!\d)/);
+  if (!m) return null;
+  const month = Number(m[1]);
+  if (month < 1 || month > 12) return null;
+  let year = m[2] ? Number(m[2]) : now.getFullYear();
+  if (!m[2] && month > now.getMonth() + 1) year -= 1;
+  return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+/**
  * Conversation Reference Resolver
  * Phân giải đại từ ("cái đó", "lớp này"), thời gian tương đối ("tháng sau", "ngày mai", "thứ sáu tới")
  * dựa trên lịch sử hội thoại gần nhất và mốc thời gian thực tế
@@ -62,6 +77,16 @@ export class ReferenceResolver {
         month: format(now, 'yyyy-MM'),
         description: `tháng ${format(now, 'MM/yyyy')}`,
       };
+    } else if (lower.includes('tháng trước') || lower.includes('tháng vừa rồi')) {
+      const prevMonth = addMonths(now, -1);
+      temporalFocus = {
+        month: format(prevMonth, 'yyyy-MM'),
+        description: `tháng ${format(prevMonth, 'MM/yyyy')}`,
+      };
+      resolved = resolved.replace(/tháng trước|tháng vừa rồi/gi, `tháng ${format(prevMonth, 'MM/yyyy')}`);
+    } else if (parseExplicitMonth(lower, now)) {
+      const month = parseExplicitMonth(lower, now)!;
+      temporalFocus = { month, description: `tháng ${month.slice(5)}/${month.slice(0, 4)}` };
     } else if (lower.includes('tuần sau') || lower.includes('tuần tới')) {
       const nextWeek = addWeeks(now, 1);
       temporalFocus = {

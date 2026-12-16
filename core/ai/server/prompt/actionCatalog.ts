@@ -19,6 +19,10 @@ export const AGENT_ACTION_CATALOG = `
   · category thu có sẵn: salary, bonus, tutoring, investment, business, gift, other_income
   · paymentMethod: cash | transfer | card | e_wallet (mặc định cash)
 
+### Xuất file (Excel/CSV) để người dùng tải về
+- EXPORT_FILE — tạo nút tải file trong khung chat — { kind: "spending"|"income", month: "YYYY-MM", format: "xlsx"|"csv", type?: "expense"|"income"|"all" }
+  · spending = sổ Thu – Chi (type expense = chỉ khoản chi); income = thu nhập dạy 1-1. Không tự liệt kê lại toàn bộ dữ liệu, chỉ tóm tắt số liệu chính.
+
 ### Lớp học thêm
 - CREATE_CLASS — { className, centerName?, baseFeePerSession?, ratePerStudent?, description? }
 - UPDATE_CLASS — { classId? | className, các trường cần sửa }

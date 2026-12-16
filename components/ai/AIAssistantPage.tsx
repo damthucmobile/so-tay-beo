@@ -42,6 +42,8 @@ import {
   ArrowUp,
   Cloud,
   HeartPulse,
+  FileSpreadsheet,
+  Download,
 } from 'lucide-react';
 import {
   useGeminiAI,
@@ -75,6 +77,8 @@ import {
   autoSyncLocalSessionsToCloud,
 } from '@/core';
 import { useAuth, auth } from '@/core/firebase';
+import type { ChatExportRef } from '@/core/ai/types';
+import { downloadChatExport, normalizeExportRef } from '@/core/ai/chatExportShared';
 import { useTeachingScheduleStore } from '@/features/teaching-schedule/stores/useTeachingScheduleStore';
 import { useTravelStore } from '@/features/travel/stores/useTravelStore';
 import { useSpendingStore } from '@/features/spending/stores/useSpendingStore';
@@ -117,6 +121,8 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
   const [customKey, setCustomKey] = useState<string>(() => getCustomUserApiKey() || '');
   const [savedKeySuccess, setSavedKeySuccess] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [downloadingExport, setDownloadingExport] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   // Quản lý Mô hình AI (Model)
   const [selectedModel, setSelectedModel] = useState<string>(() => {
@@ -467,6 +473,7 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
     let res: string | null = null;
     let finalModelText = '';
     let agentTimedOut = false;
+    let finalExports: ChatExportRef[] = [];
 
     // Tin nhắn AI tạm thời, được điền dần khi server stream câu trả lời
     const streamingMsgId = `model_stream_${Date.now()}`;
@@ -507,6 +514,7 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
       if (agentRes) {
         res = agentRes.rawContent;
         finalModelText = agentRes.finalText;
+        finalExports = agentRes.exports || [];
       }
     } catch (agentErr) {
       removeStreamingMsg();
@@ -545,7 +553,13 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
       });
 
       if (res) {
-        const { cleanContent, commands } = extractAgentActions(res);
+        const { cleanContent, commands: rawCommands } = extractAgentActions(res);
+        const commands = rawCommands.filter((cmd) => {
+          if (cmd.action !== 'EXPORT_FILE') return true;
+          const ref = normalizeExportRef((cmd.params || {}) as Record<string, unknown>);
+          if (ref) finalExports.push(ref);
+          return false;
+        });
         let actionNotification = '';
 
         if (commands.length > 0) {
@@ -573,6 +587,7 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
         role: 'model',
         content: finalModelText,
         timestamp: new Date().toISOString(),
+        ...(finalExports.length > 0 ? { exports: finalExports } : {}),
       };
 
       // Cập nhật lại model message cuối cùng trong chatMessages để loại bỏ code block và gắn xác nhận
@@ -625,6 +640,20 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
     setCustomUserApiKey(customKey);
     setSavedKeySuccess(true);
     setTimeout(() => setSavedKeySuccess(false), 3000);
+  };
+
+  const handleDownloadExport = async (ref: ChatExportRef, key: string) => {
+    setExportError(null);
+    setDownloadingExport(key);
+    try {
+      const idToken = await auth?.currentUser?.getIdToken();
+      if (!idToken) throw new Error('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
+      await downloadChatExport(ref, idToken);
+    } catch (err: any) {
+      setExportError(err?.message || 'Không thể tải file.');
+    } finally {
+      setDownloadingExport(null);
+    }
   };
 
   const handleCopy = (text: string, id: string) => {
@@ -943,6 +972,42 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
                         )}
 
                         <MarkdownRenderer content={msg.content} isUser={msg.role === 'user'} />
+
+                        {msg.role !== 'user' && msg.exports && msg.exports.length > 0 && (
+                          <div className="mt-3 flex flex-col gap-2">
+                            {msg.exports.map((ref, k) => {
+                              const key = `${i}_${k}`;
+                              const busy = downloadingExport === key;
+                              return (
+                                <button
+                                  key={key}
+                                  type="button"
+                                  onClick={() => handleDownloadExport(ref, key)}
+                                  disabled={busy}
+                                  className="flex items-center gap-3 w-full sm:w-auto sm:max-w-sm text-left p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors cursor-pointer disabled:opacity-60"
+                                >
+                                  <span className="w-9 h-9 shrink-0 rounded-md bg-emerald-600 text-white flex items-center justify-center">
+                                    <FileSpreadsheet className="w-5 h-5" />
+                                  </span>
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block truncate font-medium text-zinc-900 dark:text-zinc-100">{ref.fileName}</span>
+                                    <span className="block text-[11px] text-zinc-500">
+                                      {ref.format === 'csv' ? 'CSV' : 'Excel'} · dữ liệu mới nhất khi tải
+                                    </span>
+                                  </span>
+                                  {busy ? (
+                                    <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+                                  ) : (
+                                    <Download className="w-4 h-4 text-emerald-600" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                            {exportError && downloadingExport === null && (
+                              <p className="text-[11px] text-red-500">{exportError}</p>
+                            )}
+                          </div>
+                        )}
 
                         {msg.role !== 'user' && (
                           <div className="mt-2.5 pt-2 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-end text-[11px] text-zinc-400">

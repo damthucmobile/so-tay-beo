@@ -98,6 +98,16 @@ export function sanitizeSessionForStorage(session: AIChatSession): AIChatSession
         });
       }
 
+      if (m.exports && m.exports.length > 0) {
+        msgCopy.exports = m.exports.map((e) => ({
+          kind: e.kind,
+          month: e.month,
+          format: e.format,
+          type: e.type || 'all',
+          fileName: e.fileName,
+        }));
+      }
+
       return msgCopy;
     }),
   };

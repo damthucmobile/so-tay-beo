@@ -1,5 +1,6 @@
 import {
   AgentRequestScope,
+  ChatExportRef,
   ChatMessage,
   ServerRequestContext,
   ToolExecutionRecord,
@@ -14,6 +15,12 @@ import { answerVerifier } from '../verifier/answerVerifier';
 import { chatServer } from '../../geminiServer';
 import { buildAgentSystemPrompt } from '../prompt/systemPrompt';
 import { extractAgentActions } from '../../agentActionDispatcher';
+import {
+  buildExportTable,
+  describeExport,
+  detectExportIntent,
+  normalizeExportRef,
+} from '../export/chatExport';
 
 export interface AgentOrchestratorInput {
   query: string;
@@ -31,6 +38,8 @@ export interface AgentOrchestratorOutput {
   actionsExecuted: ToolExecutionRecord[];
   /** Action chưa có tool trên server, client phải tự thực thi bằng executeAgentAction */
   clientActions: Array<{ action: string; params: Record<string, unknown> }>;
+  /** File client có thể tải qua /api/ai/export */
+  exports: ChatExportRef[];
   trace: {
     requestId: string;
     intent: string;
@@ -65,6 +74,29 @@ export class AgentOrchestrator {
     };
 
     try {
+      // 0. Yêu cầu xuất file rõ ràng: dựng số liệu trực tiếp, không gọi Gemini (không thể timeout)
+      const exportRef = hasAttachments ? null : detectExportIntent(input.query);
+      if (exportRef) {
+        const table = await buildExportTable(exportRef, context);
+        const content = describeExport(exportRef, table);
+        input.onDelta?.(content);
+        return {
+          success: true,
+          content,
+          actionsExecuted: [],
+          clientActions: [],
+          exports: [exportRef],
+          trace: {
+            requestId: context.requestId,
+            intent: `export:${exportRef.kind}`,
+            modules: [exportRef.kind],
+            latencyMs: Date.now() - startTime,
+            resolvedQuery: input.query,
+            factCount: table.rows.length,
+          },
+        };
+      }
+
       // 1. Phân giải tham chiếu ngữ cảnh đa lượt
       const referenceResult = referenceResolver.resolve(
         input.query,
@@ -131,10 +163,16 @@ export class AgentOrchestrator {
       const { cleanContent, commands } = extractAgentActions(rawResponseText);
       const actionsExecuted: ToolExecutionRecord[] = [];
       const clientActions: AgentOrchestratorOutput['clientActions'] = [];
+      const exports: ChatExportRef[] = [];
       let actionConfirmationText = '';
 
       if (commands.length > 0) {
         for (const cmd of commands) {
+          if (cmd.action === 'EXPORT_FILE') {
+            const ref = normalizeExportRef(cmd.params || {});
+            if (ref) exports.push(ref);
+            continue;
+          }
           const execRecord = await legacyActionAdapter.dispatchLegacyAction(
             cmd.action,
             cmd.params || {},
@@ -173,6 +211,7 @@ export class AgentOrchestrator {
         content: finalContent,
         actionsExecuted,
         clientActions,
+        exports,
         trace: {
           requestId: context.requestId,
           intent: plan.intent,
@@ -190,6 +229,7 @@ export class AgentOrchestrator {
         content: `Rất tiếc, đã có lỗi xảy ra khi xử lý yêu cầu của Thầy/Cô: ${err?.message || 'Lỗi hệ thống nội bộ.'}`,
         actionsExecuted: [],
         clientActions: [],
+        exports: [],
         trace: {
           requestId: context.requestId,
           intent: 'error',

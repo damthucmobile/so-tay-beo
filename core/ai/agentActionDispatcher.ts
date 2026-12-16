@@ -64,6 +64,8 @@ export type AgentActionType =
   | 'DELETE_EXPENSE'
   | 'SET_MONTHLY_BUDGET'
   | 'CREATE_EXPENSE_CATEGORY'
+  // Xuất file Excel/CSV (không ghi dữ liệu, client hiển thị nút tải)
+  | 'EXPORT_FILE'
   // 6. Sức khoẻ & Thể chất (Health & Biometrics)
   | 'RECORD_HEALTH_METRIC'
   | 'UPDATE_HEALTH_METRIC'

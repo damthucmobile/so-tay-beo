@@ -4,7 +4,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { gemini } from '../geminiClient';
 import { aiQueryKeys } from '../queryKeys';
 import { auth } from '@/core/firebase';
-import { ChatAttachment, ChatMessage } from '../types';
+import { ChatAttachment, ChatExportRef, ChatMessage } from '../types';
+import { normalizeExportRef } from '../chatExportShared';
 import {
   extractAgentActions,
   executeAgentAction,
@@ -38,6 +39,7 @@ export interface SendAgentMessageResult {
   actionNotifications: string;
   hasActions: boolean;
   finalText: string;
+  exports: ChatExportRef[];
   trace?: any;
 }
 
@@ -83,10 +85,16 @@ export function useAIAgent() {
 
       // 3. Thực thi các hành động server chưa hỗ trợ (clientActions) và khối lệnh còn sót trong văn bản
       const { cleanContent, commands: textCommands } = extractAgentActions(resText);
+      const exports: ChatExportRef[] = [...(agentRes.exports || [])];
       const commands = [
         ...((agentRes.clientActions || []) as AgentActionCommand[]),
         ...textCommands,
-      ];
+      ].filter((cmd) => {
+        if (cmd.action !== 'EXPORT_FILE') return true;
+        const ref = normalizeExportRef((cmd.params || {}) as Record<string, unknown>);
+        if (ref) exports.push(ref);
+        return false;
+      });
       const serverActionDone = (agentRes.actionsExecuted || []).some(
         (a: any) => a?.status === 'completed'
       );
@@ -118,6 +126,7 @@ export function useAIAgent() {
         actionNotifications,
         hasActions: commands.length > 0 || serverActionDone,
         finalText,
+        exports,
         trace: agentRes.trace,
       };
     },

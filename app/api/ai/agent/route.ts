@@ -59,6 +59,7 @@ export async function POST(req: NextRequest) {
       data: result.content,
       actionsExecuted: result.actionsExecuted,
       clientActions: result.clientActions,
+      exports: result.exports,
       trace: result.trace,
       error: result.error,
     });

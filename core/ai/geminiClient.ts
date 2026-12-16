@@ -1,6 +1,7 @@
 import { getAuthHeaders } from '@/core/firebase/auth/authHeaders';
 import {
   AIResponse,
+  ChatExportRef,
   ChatCompletionOptions,
   GenerateJsonOptions,
   GenerateTextOptions,
@@ -263,6 +264,7 @@ export const gemini = {
     AIResponse<string> & {
       actionsExecuted?: any[];
       clientActions?: Array<{ action: string; params: Record<string, unknown> }>;
+      exports?: ChatExportRef[];
       trace?: any;
       /** true nếu lỗi do quá thời gian chờ: không nên gọi lại đường dự phòng */
       timedOut?: boolean;

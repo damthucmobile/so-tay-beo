@@ -72,6 +72,20 @@ export interface ChatMessage {
   content: string;
   timestamp?: string;
   attachments?: ChatAttachment[];
+  /** Tệp AI đã chuẩn bị để tải (chỉ lưu tham số, tệp được dựng lại khi bấm tải) */
+  exports?: ChatExportRef[];
+}
+
+export type ChatExportKind = 'spending' | 'income';
+export type ChatExportFormat = 'xlsx' | 'csv';
+
+export interface ChatExportRef {
+  kind: ChatExportKind;
+  month: string; // YYYY-MM
+  format: ChatExportFormat;
+  /** Chỉ xuất khoản chi / khoản thu trong sổ Thu – Chi (mặc định: tất cả) */
+  type?: 'expense' | 'income' | 'all';
+  fileName: string;
 }
 
 export interface AIChatSession {

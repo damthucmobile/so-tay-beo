@@ -54,6 +54,11 @@ function formatGeminiErrorMessage(err: any): string {
 export const DEFAULT_AI_BUDGET_MS = 50_000;
 /** Không thử model dự phòng nếu chỉ còn ít hơn chừng này thời gian */
 const MIN_ATTEMPT_MS = 8_000;
+/**
+ * Model chính chưa trả chữ nào sau chừng này thời gian (hoặc chưa xong, với lời gọi không stream)
+ * thì bỏ và chuyển sang model dự phòng, chừa thời gian cho model nhanh hơn trả lời.
+ */
+const FIRST_RESPONSE_CAP_MS = 22_000;
 
 export const AI_TIMEOUT_MESSAGE =
   'Máy chủ AI xử lý quá thời gian chờ (timeout). Câu hỏi có thể quá dài hoặc Gemini đang quá tải, vui lòng thử lại hoặc chia nhỏ câu hỏi.';
@@ -81,7 +86,13 @@ export interface AIRuntimeOptions {
 async function executeWithModelFallback<R>(
   requestedModel: string | undefined,
   apiKey: string | undefined,
-  fn: (ai: GoogleGenAI, model: string, abortSignal: AbortSignal) => Promise<R>,
+  fn: (
+    ai: GoogleGenAI,
+    model: string,
+    abortSignal: AbortSignal,
+    /** Gọi khi đã nhận được phần phản hồi đầu tiên: bỏ giới hạn chờ, cho chạy tới deadline */
+    onFirstResponse: () => void
+  ) => Promise<R>,
   deadlineAt: number = Date.now() + DEFAULT_AI_BUDGET_MS
 ): Promise<{ result: R; modelUsed: string }> {
   const ai = getGeminiServerClient(apiKey);
@@ -108,14 +119,32 @@ async function executeWithModelFallback<R>(
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), remaining);
+    // Còn model sau và còn đủ thời gian cho nó: giới hạn thời gian chờ phản hồi đầu tiên
+    const hasNext = i < modelsToTry.length - 1;
+    let capHit = false;
+    const capTimer =
+      hasNext && remaining > FIRST_RESPONSE_CAP_MS + MIN_ATTEMPT_MS
+        ? setTimeout(() => {
+            capHit = true;
+            controller.abort();
+          }, FIRST_RESPONSE_CAP_MS)
+        : null;
+    const onFirstResponse = () => {
+      if (capTimer) clearTimeout(capTimer);
+    };
     try {
-      const result = await fn(ai, model, controller.signal);
+      const result = await fn(ai, model, controller.signal, onFirstResponse);
       return { result, modelUsed: model };
     } catch (err: any) {
+      if (err instanceof AINoFallbackError) throw err;
       if (controller.signal.aborted) {
+        if (capHit) {
+          console.warn(`[Gemini AI] Model '${model}' phản hồi quá chậm, chuyển sang model dự phòng.`);
+          lastError = new AINoFallbackError(AI_TIMEOUT_MESSAGE, true);
+          continue;
+        }
         throw new AINoFallbackError(AI_TIMEOUT_MESSAGE, true);
       }
-      if (err instanceof AINoFallbackError) throw err;
       lastError = err;
       const errMsg = err?.message || '';
       const isRetryable =
@@ -137,6 +166,7 @@ async function executeWithModelFallback<R>(
       throw err;
     } finally {
       clearTimeout(timer);
+      if (capTimer) clearTimeout(capTimer);
     }
   }
 
@@ -373,7 +403,7 @@ export async function chatServer(
     const { result, modelUsed } = await executeWithModelFallback(
       options.model,
       options.apiKey,
-      async (ai, model, abortSignal) => {
+      async (ai, model, abortSignal, onFirstResponse) => {
         if (!onDelta) {
           const response = await ai.models.generateContent({
             model,
@@ -396,6 +426,7 @@ export async function chatServer(
             const piece = chunk.text || '';
             if (chunk.usageMetadata) usage = chunk.usageMetadata;
             if (piece) {
+              if (!text) onFirstResponse();
               text += piece;
               onDelta(piece);
             }
