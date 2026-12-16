@@ -46,6 +46,7 @@ import {
 import {
   useGeminiAI,
   useAIAgent,
+  AgentTimeoutError,
   gemini,
   promptTemplates,
   getCustomUserApiKey,
@@ -81,6 +82,21 @@ import { NavTabId } from '../layout/Sidebar';
 
 interface AIAssistantPageProps {
   onNavigateTab?: (tab: NavTabId) => void;
+}
+
+/**
+ * Văn bản hiển thị khi đang stream: ẩn khối lệnh agent_action / ACTION_COMMAND
+ * (kể cả khối chưa đóng) để người dùng không thấy JSON thô.
+ */
+function toStreamingDisplayText(raw: string): string {
+  let out = raw
+    .replace(/```agent_action[\s\S]*?```/g, '')
+    .replace(/<!--ACTION_COMMAND:[\s\S]*?-->/g, '');
+  const openIdx = [out.indexOf('```agent_action'), out.indexOf('<!--ACTION_COMMAND')]
+    .filter((n) => n >= 0)
+    .sort((a, b) => a - b)[0];
+  if (openIdx !== undefined) out = out.slice(0, openIdx);
+  return out.trimEnd();
 }
 
 export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab }) => {
@@ -464,6 +480,13 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
     const hasAttachments = currentAttachments.length > 0;
     let res: string | null = null;
     let finalModelText = '';
+    let agentTimedOut = false;
+
+    // Tin nhắn AI tạm thời, được điền dần khi server stream câu trả lời
+    const streamingMsgId = `model_stream_${Date.now()}`;
+    let streamedText = '';
+    const removeStreamingMsg = () =>
+      setChatMessages((prev) => prev.filter((m) => m.id !== streamingMsgId));
 
     // =========================================================================
     // TẦNG 1: GỌI PERSONAL AI AGENT 2.0 QUA REACT QUERY HOOK (useAIAgent)
@@ -476,6 +499,23 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
         sessionId: currentSessionId,
         teacherName: myTeacher || selectedTeacher || user?.displayName || undefined,
         model: selectedModel,
+        onDelta: (delta) => {
+          streamedText += delta;
+          const visible = toStreamingDisplayText(streamedText);
+          setChatMessages((prev) => {
+            const streamingMsg: ChatMessage = {
+              id: streamingMsgId,
+              role: 'model',
+              content: visible,
+              timestamp: new Date().toISOString(),
+            };
+            const idx = prev.findIndex((m) => m.id === streamingMsgId);
+            if (idx === -1) return [...prev, streamingMsg];
+            const next = prev.slice();
+            next[idx] = streamingMsg;
+            return next;
+          });
+        },
       });
 
       if (agentRes) {
@@ -483,13 +523,19 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
         finalModelText = agentRes.finalText;
       }
     } catch (agentErr) {
-      console.warn('[AIAssistantPage] useAIAgent error, chuyển sang client fallback:', agentErr);
+      removeStreamingMsg();
+      if (agentErr instanceof AgentTimeoutError) {
+        // Đường dự phòng cũng gọi Gemini với cùng câu hỏi nên sẽ timeout tương tự: báo lỗi ngay
+        agentTimedOut = true;
+      } else {
+        console.warn('[AIAssistantPage] useAIAgent error, chuyển sang client fallback:', agentErr);
+      }
     }
 
     // =========================================================================
     // TẦNG 2: FALLBACK CLIENT CHAT (Chỉ chạy khi Agent 2.0 gặp lỗi hoặc offline)
     // =========================================================================
-    if (!res) {
+    if (!res && !agentTimedOut) {
       let dynamicInstruction = '';
       try {
         if (selectedScope === 'auto' || !selectedScope) {
@@ -544,6 +590,12 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
 
       // Cập nhật lại model message cuối cùng trong chatMessages để loại bỏ code block và gắn xác nhận
       setChatMessages((prev) => {
+        const streamIdx = prev.findIndex((m) => m.id === streamingMsgId);
+        if (streamIdx !== -1) {
+          const next = prev.slice();
+          next[streamIdx] = modelMsg;
+          return next;
+        }
         const last = prev[prev.length - 1];
         if (last && last.role === 'model') {
           return [...prev.slice(0, -1), modelMsg];
@@ -951,7 +1003,7 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
                   ))
                 )}
 
-                {isBusy && (
+                {isBusy && chatMessages[chatMessages.length - 1]?.role !== 'model' && (
                   <div className="flex items-center gap-2.5 w-full text-xs text-zinc-500 dark:text-zinc-400">
                     <div className="w-7 h-7 rounded-full bg-gradient-to-tr from-blue-500/15 via-indigo-500/10 to-purple-500/15 border border-blue-200/60 dark:border-blue-900/40 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0 shadow-2xs">
                       <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 animate-pulse" />

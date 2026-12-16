@@ -50,13 +50,39 @@ function formatGeminiErrorMessage(err: any): string {
   return msg || 'Lỗi xử lý yêu cầu từ Gemini AI.';
 }
 
+/** Ngân sách thời gian mặc định cho một lần gọi AI (route Vercel bị cắt ở 60s) */
+export const DEFAULT_AI_BUDGET_MS = 50_000;
+/** Không thử model dự phòng nếu chỉ còn ít hơn chừng này thời gian */
+const MIN_ATTEMPT_MS = 8_000;
+
+export const AI_TIMEOUT_MESSAGE =
+  'Máy chủ AI xử lý quá thời gian chờ (timeout). Câu hỏi có thể quá dài hoặc Gemini đang quá tải, vui lòng thử lại hoặc chia nhỏ câu hỏi.';
+
+/** Lỗi đánh dấu không được chuyển sang model dự phòng (timeout, hoặc đã stream một phần câu trả lời) */
+export class AINoFallbackError extends Error {
+  constructor(message: string, readonly isTimeout = false) {
+    super(message);
+    this.name = 'AINoFallbackError';
+  }
+}
+
+export interface AIRuntimeOptions {
+  /** Mốc thời gian (epoch ms) bắt buộc phải xong; mặc định now + DEFAULT_AI_BUDGET_MS */
+  deadlineAt?: number;
+  /** Nhận từng đoạn văn bản khi stream; có thì chatServer dùng generateContentStream */
+  onDelta?: (text: string) => void;
+}
+
 /**
- * Thực thi gọi Gemini với cơ chế tự động chuyển sang mô hình dự phòng (Fallback) khi gặp 429 hoặc 503
+ * Thực thi gọi Gemini với cơ chế tự động chuyển sang mô hình dự phòng (Fallback) khi gặp 429 hoặc 503.
+ * Mỗi lần thử bị giới hạn bởi thời gian còn lại tới deadlineAt (huỷ qua abortSignal),
+ * để server luôn trả lỗi rõ ràng trước khi Vercel cắt request (504).
  */
 async function executeWithModelFallback<R>(
   requestedModel: string | undefined,
   apiKey: string | undefined,
-  fn: (ai: GoogleGenAI, model: string) => Promise<R>
+  fn: (ai: GoogleGenAI, model: string, abortSignal: AbortSignal) => Promise<R>,
+  deadlineAt: number = Date.now() + DEFAULT_AI_BUDGET_MS
 ): Promise<{ result: R; modelUsed: string }> {
   const ai = getGeminiServerClient(apiKey);
   const primaryModel =
@@ -72,11 +98,24 @@ async function executeWithModelFallback<R>(
 
   let lastError: any = null;
 
-  for (const model of modelsToTry) {
+  for (let i = 0; i < modelsToTry.length; i++) {
+    const model = modelsToTry[i];
+    const remaining = deadlineAt - Date.now();
+    if (remaining <= 0 || (i > 0 && remaining < MIN_ATTEMPT_MS)) {
+      console.warn(`[Gemini AI] Hết ngân sách thời gian, không thử thêm model '${model}'.`);
+      break;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), remaining);
     try {
-      const result = await fn(ai, model);
+      const result = await fn(ai, model, controller.signal);
       return { result, modelUsed: model };
     } catch (err: any) {
+      if (controller.signal.aborted) {
+        throw new AINoFallbackError(AI_TIMEOUT_MESSAGE, true);
+      }
+      if (err instanceof AINoFallbackError) throw err;
       lastError = err;
       const errMsg = err?.message || '';
       const isRetryable =
@@ -96,10 +135,12 @@ async function executeWithModelFallback<R>(
         continue;
       }
       throw err;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
-  throw lastError;
+  throw lastError || new AINoFallbackError(AI_TIMEOUT_MESSAGE, true);
 }
 
 /**
@@ -112,11 +153,12 @@ export async function generateTextServer(
     const { result: response, modelUsed } = await executeWithModelFallback(
       options.model,
       options.apiKey,
-      async (ai, model) => {
+      async (ai, model, abortSignal) => {
         return await ai.models.generateContent({
           model,
           contents: options.prompt,
           config: {
+            abortSignal,
             temperature: options.temperature ?? 0.7,
             maxOutputTokens: options.maxOutputTokens,
             systemInstruction: options.systemInstruction,
@@ -171,11 +213,11 @@ export async function generateJsonServer<T = any>(
     const { result: response, modelUsed } = await executeWithModelFallback(
       options.model,
       options.apiKey,
-      async (ai, model) => {
+      async (ai, model, abortSignal) => {
         return await ai.models.generateContent({
           model,
           contents: options.prompt,
-          config,
+          config: { ...config, abortSignal },
         });
       }
     );
@@ -218,7 +260,8 @@ export async function generateJsonServer<T = any>(
  * 3. Hội thoại đa lượt (Multi-turn Chat)
  */
 export async function chatServer(
-  options: ChatCompletionOptions
+  options: ChatCompletionOptions,
+  runtime: AIRuntimeOptions = {}
 ): Promise<AIResponse<string>> {
   try {
     // Chuẩn hóa lịch sử hội thoại cho SDK bao gồm hình ảnh và tệp đính kèm
@@ -320,32 +363,62 @@ export async function chatServer(
       };
     }
 
-    const { result: response, modelUsed } = await executeWithModelFallback(
+    const config = {
+      temperature: options.temperature ?? 0.7,
+      maxOutputTokens: options.maxOutputTokens,
+      systemInstruction: options.systemInstruction,
+    };
+    const onDelta = runtime.onDelta;
+
+    const { result, modelUsed } = await executeWithModelFallback(
       options.model,
       options.apiKey,
-      async (ai, model) => {
-        return await ai.models.generateContent({
-          model,
-          contents,
-          config: {
-            temperature: options.temperature ?? 0.7,
-            maxOutputTokens: options.maxOutputTokens,
-            systemInstruction: options.systemInstruction,
-          },
-        });
-      }
-    );
+      async (ai, model, abortSignal) => {
+        if (!onDelta) {
+          const response = await ai.models.generateContent({
+            model,
+            contents,
+            config: { ...config, abortSignal },
+          });
+          return { text: response.text || '', usage: response.usageMetadata };
+        }
 
-    const text = response.text || '';
+        // Stream: đẩy từng đoạn văn bản ra ngay. Đã đẩy chữ ra thì không thể đổi model giữa chừng.
+        let text = '';
+        let usage: any;
+        try {
+          const stream = await ai.models.generateContentStream({
+            model,
+            contents,
+            config: { ...config, abortSignal },
+          });
+          for await (const chunk of stream) {
+            const piece = chunk.text || '';
+            if (chunk.usageMetadata) usage = chunk.usageMetadata;
+            if (piece) {
+              text += piece;
+              onDelta(piece);
+            }
+          }
+        } catch (err: any) {
+          if (text && !abortSignal.aborted) {
+            throw new AINoFallbackError(err?.message || 'Luồng phản hồi AI bị gián đoạn.');
+          }
+          throw err;
+        }
+        return { text, usage };
+      },
+      runtime.deadlineAt
+    );
 
     return {
       success: true,
-      data: text,
+      data: result.text,
       modelUsed,
       usage: {
-        promptTokens: response.usageMetadata?.promptTokenCount,
-        responseTokens: response.usageMetadata?.candidatesTokenCount,
-        totalTokens: response.usageMetadata?.totalTokenCount,
+        promptTokens: result.usage?.promptTokenCount,
+        responseTokens: result.usage?.candidatesTokenCount,
+        totalTokens: result.usage?.totalTokenCount,
       },
     };
   } catch (err: any) {
@@ -388,11 +461,12 @@ export async function analyzeImageServer(
     const { result: response, modelUsed } = await executeWithModelFallback(
       options.model,
       options.apiKey,
-      async (ai, model) => {
+      async (ai, model, abortSignal) => {
         return await ai.models.generateContent({
           model,
           contents,
           config: {
+            abortSignal,
             temperature: options.temperature ?? 0.4,
             maxOutputTokens: options.maxOutputTokens,
             systemInstruction: options.systemInstruction,

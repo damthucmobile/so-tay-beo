@@ -46,28 +46,56 @@ export async function POST(req: NextRequest) {
       authResult.email
     );
 
-    const result = await agentOrchestrator.processRequest(
-      {
-        query: query || '',
-        history: body.history || body.messages || [],
-        attachments: body.attachments || [],
-        teacherName: body.teacherName,
-        model: body.model,
-      },
-      context
-    );
+    const orchestratorInput = {
+      query: query || '',
+      history: body.history || body.messages || [],
+      attachments: body.attachments || [],
+      teacherName: body.teacherName,
+      model: body.model,
+    };
 
-    return NextResponse.json(
-      {
-        success: result.success,
-        data: result.content,
-        actionsExecuted: result.actionsExecuted,
-        clientActions: result.clientActions,
-        trace: result.trace,
-        error: result.error,
-      },
-      { status: result.success ? 200 : 500 }
-    );
+    const toPayload = (result: Awaited<ReturnType<typeof agentOrchestrator.processRequest>>) => ({
+      success: result.success,
+      data: result.content,
+      actionsExecuted: result.actionsExecuted,
+      clientActions: result.clientActions,
+      trace: result.trace,
+      error: result.error,
+    });
+
+    // Stream NDJSON: {type:'delta',text} ... rồi {type:'result', ...payload}
+    if (body.stream === true) {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const send = (obj: unknown) =>
+            controller.enqueue(encoder.encode(JSON.stringify(obj) + '\n'));
+          try {
+            const result = await agentOrchestrator.processRequest(
+              { ...orchestratorInput, onDelta: (text) => send({ type: 'delta', text }) },
+              context
+            );
+            send({ type: 'result', ...toPayload(result) });
+          } catch (err: any) {
+            console.error('[API /api/ai/agent] Lỗi khi stream:', err);
+            send({ type: 'result', success: false, error: 'Lỗi máy chủ nội bộ khi xử lý yêu cầu AI Agent.' });
+          } finally {
+            controller.close();
+          }
+        },
+      });
+      return new Response(stream, {
+        headers: {
+          'Content-Type': 'application/x-ndjson; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          'X-Accel-Buffering': 'no',
+        },
+      });
+    }
+
+    const result = await agentOrchestrator.processRequest(orchestratorInput, context);
+
+    return NextResponse.json(toPayload(result), { status: result.success ? 200 : 500 });
   } catch (err: any) {
     console.error('[API /api/ai/agent] Lỗi hệ thống:', err);
     return NextResponse.json(

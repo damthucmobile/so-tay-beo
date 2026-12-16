@@ -20,6 +20,16 @@ export interface SendAgentMessageParams {
   sessionId?: string;
   teacherName?: string;
   model?: string;
+  /** Nhận từng đoạn văn bản khi AI đang trả lời */
+  onDelta?: (text: string) => void;
+}
+
+/** Lỗi agent do quá thời gian chờ: gọi lại đường dự phòng cũng sẽ timeout */
+export class AgentTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AgentTimeoutError';
+  }
 }
 
 export interface SendAgentMessageResult {
@@ -58,7 +68,12 @@ export function useAIAgent() {
         teacherName: params.teacherName,
         model: params.model,
         idToken,
+        onDelta: params.onDelta,
       });
+
+      if (agentRes?.timedOut) {
+        throw new AgentTimeoutError(agentRes.error || 'Máy chủ AI xử lý quá thời gian chờ (timeout).');
+      }
 
       if (!agentRes || !agentRes.success || !agentRes.data) {
         throw new Error(agentRes?.error || 'Không nhận được phản hồi từ AI Agent 2.0.');

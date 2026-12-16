@@ -7,6 +7,13 @@ import {
   ImageAnalysisOptions,
 } from './types';
 
+export const AI_CLIENT_TIMEOUT_MESSAGE =
+  'Máy chủ AI xử lý quá thời gian chờ (timeout). Vui lòng thử lại hoặc chia nhỏ câu hỏi.';
+
+function isTimeoutError(msg: unknown): boolean {
+  return typeof msg === 'string' && /timeout|quá thời gian chờ/i.test(msg);
+}
+
 const USER_API_KEY_STORAGE = 'so_tay_beo_custom_gemini_api_key';
 const USER_MODEL_STORAGE = 'so_tay_beo_custom_gemini_model';
 
@@ -99,7 +106,7 @@ async function callGeminiApi<T = any>(
       return {
         success: false,
         error: res.status === 504
-          ? 'Máy chủ AI xử lý quá thời gian chờ (timeout). Vui lòng thử lại.'
+          ? AI_CLIENT_TIMEOUT_MESSAGE
           : `Máy chủ AI phản hồi không hợp lệ (mã lỗi: ${res.status}). Vui lòng thử lại sau ít giây.`,
       };
     }
@@ -199,11 +206,15 @@ export const gemini = {
     teacherName?: string;
     model?: string;
     idToken?: string;
+    /** Có thì gọi chế độ stream và nhận từng đoạn văn bản */
+    onDelta?: (text: string) => void;
   }): Promise<
     AIResponse<string> & {
       actionsExecuted?: any[];
       clientActions?: Array<{ action: string; params: Record<string, unknown> }>;
       trace?: any;
+      /** true nếu lỗi do quá thời gian chờ: không nên gọi lại đường dự phòng */
+      timedOut?: boolean;
     }
   > {
     try {
@@ -215,10 +226,11 @@ export const gemini = {
         headers['Authorization'] = `Bearer ${payload.idToken}`;
       }
 
+      const { onDelta, idToken: _idToken, ...body } = payload;
       const res = await fetch('/api/ai/agent', {
         method: 'POST',
         headers,
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...body, stream: Boolean(onDelta) }),
       });
 
       if (res.status === 401) {
@@ -228,8 +240,55 @@ export const gemini = {
         };
       }
 
+      const contentType = res.headers.get('content-type') || '';
+
+      // Chế độ stream NDJSON
+      if (onDelta && contentType.includes('application/x-ndjson') && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let final: any = null;
+        const handleLine = (line: string) => {
+          if (!line.trim()) return;
+          try {
+            const evt = JSON.parse(line);
+            if (evt.type === 'delta' && typeof evt.text === 'string') onDelta(evt.text);
+            else if (evt.type === 'result') final = evt;
+          } catch {
+            console.warn('[GeminiClient] Dòng stream không hợp lệ:', line.slice(0, 120));
+          }
+        };
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let idx: number;
+          while ((idx = buffer.indexOf('\n')) >= 0) {
+            handleLine(buffer.slice(0, idx));
+            buffer = buffer.slice(idx + 1);
+          }
+        }
+        handleLine(buffer + decoder.decode());
+        if (!final) {
+          return { success: false, timedOut: true, error: AI_CLIENT_TIMEOUT_MESSAGE };
+        }
+        const { type: _type, ...rest } = final;
+        return { ...rest, timedOut: isTimeoutError(rest.error) };
+      }
+
+      if (!contentType.includes('application/json')) {
+        const timedOut = res.status === 504;
+        return {
+          success: false,
+          timedOut,
+          error: timedOut
+            ? AI_CLIENT_TIMEOUT_MESSAGE
+            : `Máy chủ AI phản hồi không hợp lệ (mã lỗi: ${res.status}). Vui lòng thử lại sau ít giây.`,
+        };
+      }
+
       const json = await res.json();
-      return json;
+      return { ...json, timedOut: isTimeoutError(json?.error) };
     } catch (err: any) {
       console.error('[GeminiClient] Agent API Error:', err);
       return {

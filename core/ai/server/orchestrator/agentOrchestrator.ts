@@ -21,6 +21,8 @@ export interface AgentOrchestratorInput {
   attachments?: any[];
   teacherName?: string;
   model?: string;
+  /** Nhận từng đoạn văn bản AI khi stream */
+  onDelta?: (text: string) => void;
 }
 
 export interface AgentOrchestratorOutput {
@@ -53,7 +55,8 @@ export class AgentOrchestrator {
       userId: context.uid,
       sessionId: context.sessionId,
       startedAt: startTime,
-      deadlineAt: startTime + 55000,
+      // Chừa ~8s cho thực thi action + trả kết quả trước mốc 60s của Vercel
+      deadlineAt: startTime + 52000,
       maxToolCalls: 5,
       maxIterations: 3,
       usedToolCalls: 0,
@@ -113,6 +116,9 @@ export class AgentOrchestrator {
         systemInstruction,
         model: input.model as any,
         temperature: 0.2, // Nhiệt độ thấp để cấu trúc dữ liệu và số liệu chuẩn xác
+      }, {
+        deadlineAt: requestScope.deadlineAt,
+        onDelta: input.onDelta,
       });
 
       if (!llmResponse.success || !llmResponse.data) {
