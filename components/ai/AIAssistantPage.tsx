@@ -654,16 +654,6 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
             <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 shrink-0">
               Trợ Lý AI
             </span>
-            <button
-              type="button"
-              onClick={() => setActiveTab(activeTab === 'config' ? 'chat' : 'config')}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-100/80 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 border border-blue-200/60 dark:border-blue-800 text-blue-600 dark:text-blue-400 text-xs font-medium cursor-pointer transition truncate"
-              title="Nhấn để tùy chỉnh bối cảnh dữ liệu hoặc đổi mô hình AI"
-              aria-label={`Bối cảnh dữ liệu: ${currentScopeConfig.label}`}
-            >
-              <Sparkles className="w-3 h-3 shrink-0 text-blue-500" />
-              <span className="truncate hidden sm:inline">{currentScopeConfig.label}</span>
-            </button>
           </div>
         </div>
 
