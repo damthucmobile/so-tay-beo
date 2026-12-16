@@ -47,6 +47,7 @@ import {
   useGeminiAI,
   useAIAgent,
   AgentTimeoutError,
+  toStreamingDisplayText,
   gemini,
   promptTemplates,
   getCustomUserApiKey,
@@ -82,21 +83,6 @@ import { NavTabId } from '../layout/Sidebar';
 
 interface AIAssistantPageProps {
   onNavigateTab?: (tab: NavTabId) => void;
-}
-
-/**
- * Văn bản hiển thị khi đang stream: ẩn khối lệnh agent_action / ACTION_COMMAND
- * (kể cả khối chưa đóng) để người dùng không thấy JSON thô.
- */
-function toStreamingDisplayText(raw: string): string {
-  let out = raw
-    .replace(/```agent_action[\s\S]*?```/g, '')
-    .replace(/<!--ACTION_COMMAND:[\s\S]*?-->/g, '');
-  const openIdx = [out.indexOf('```agent_action'), out.indexOf('<!--ACTION_COMMAND')]
-    .filter((n) => n >= 0)
-    .sort((a, b) => a - b)[0];
-  if (openIdx !== undefined) out = out.slice(0, openIdx);
-  return out.trimEnd();
 }
 
 export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab }) => {
@@ -550,6 +536,7 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
       }
 
       res = await sendMessage(text, {
+        stream: true,
         systemInstruction: dynamicInstruction,
         model: selectedModel as any,
         attachments: currentAttachments,
@@ -672,9 +659,10 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({ onNavigateTab 
               onClick={() => setActiveTab(activeTab === 'config' ? 'chat' : 'config')}
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-100/80 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 border border-blue-200/60 dark:border-blue-800 text-blue-600 dark:text-blue-400 text-xs font-medium cursor-pointer transition truncate"
               title="Nhấn để tùy chỉnh bối cảnh dữ liệu hoặc đổi mô hình AI"
+              aria-label={`Bối cảnh dữ liệu: ${currentScopeConfig.label}`}
             >
               <Sparkles className="w-3 h-3 shrink-0 text-blue-500" />
-              <span className="truncate">{currentScopeConfig.label}</span>
+              <span className="truncate hidden sm:inline">{currentScopeConfig.label}</span>
             </button>
           </div>
         </div>

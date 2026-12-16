@@ -1790,3 +1790,18 @@ export async function executeAgentAction(
     };
   }
 }
+
+/**
+ * Văn bản hiển thị khi đang stream: ẩn khối lệnh agent_action / ACTION_COMMAND
+ * (kể cả khối chưa đóng) để người dùng không thấy JSON thô.
+ */
+export function toStreamingDisplayText(raw: string): string {
+  let out = raw
+    .replace(/```agent_action[\s\S]*?```/g, '')
+    .replace(/<!--ACTION_COMMAND:[\s\S]*?-->/g, '');
+  const openIdx = [out.indexOf('```agent_action'), out.indexOf('<!--ACTION_COMMAND')]
+    .filter((n) => n >= 0)
+    .sort((a, b) => a - b)[0];
+  if (openIdx !== undefined) out = out.slice(0, openIdx);
+  return out.trimEnd();
+}

@@ -14,6 +14,45 @@ function isTimeoutError(msg: unknown): boolean {
   return typeof msg === 'string' && /timeout|quá thời gian chờ/i.test(msg);
 }
 
+/**
+ * Đọc phản hồi NDJSON ({type:'delta',text} ... {type:'result',...}).
+ * Trả về sự kiện result (bỏ trường type) hoặc null nếu luồng bị cắt trước khi có kết quả.
+ */
+async function readNdjsonStream(
+  res: Response,
+  onDelta: (text: string) => void
+): Promise<Record<string, any> | null> {
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let final: Record<string, any> | null = null;
+  const handleLine = (line: string) => {
+    if (!line.trim()) return;
+    try {
+      const evt = JSON.parse(line);
+      if (evt.type === 'delta' && typeof evt.text === 'string') onDelta(evt.text);
+      else if (evt.type === 'result') {
+        const { type: _type, ...rest } = evt;
+        final = rest;
+      }
+    } catch {
+      console.warn('[GeminiClient] Dòng stream không hợp lệ:', line.slice(0, 120));
+    }
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx: number;
+    while ((idx = buffer.indexOf('\n')) >= 0) {
+      handleLine(buffer.slice(0, idx));
+      buffer = buffer.slice(idx + 1);
+    }
+  }
+  handleLine(buffer + decoder.decode());
+  return final;
+}
+
 const USER_API_KEY_STORAGE = 'so_tay_beo_custom_gemini_api_key';
 const USER_MODEL_STORAGE = 'so_tay_beo_custom_gemini_model';
 
@@ -62,7 +101,8 @@ export function setCustomUserModel(model: string): void {
  */
 async function callGeminiApi<T = any>(
   action: string,
-  payload: Record<string, any>
+  payload: Record<string, any>,
+  onDelta?: (text: string) => void
 ): Promise<AIResponse<T>> {
   try {
     const customKey = payload.apiKey || getCustomUserApiKey();
@@ -80,6 +120,7 @@ async function callGeminiApi<T = any>(
     const finalPayload: Record<string, any> = {
       action,
       ...payload,
+      stream: Boolean(onDelta),
     };
 
     if (customModel && !payload.model) {
@@ -100,6 +141,11 @@ async function callGeminiApi<T = any>(
     }
 
     const contentType = res.headers.get('content-type') || '';
+    if (onDelta && contentType.includes('application/x-ndjson') && res.body) {
+      const final = await readNdjsonStream(res, onDelta);
+      return (final as AIResponse<T>) || { success: false, error: AI_CLIENT_TIMEOUT_MESSAGE };
+    }
+
     if (!contentType.includes('application/json')) {
       const rawText = await res.text().catch(() => '');
       console.warn(`[GeminiClient] Server returned non-JSON response (${res.status}):`, rawText.slice(0, 200));
@@ -170,12 +216,17 @@ export const gemini = {
    */
   async chat(
     messages: ChatCompletionOptions['messages'],
-    options: Partial<ChatCompletionOptions> = {}
+    options: Partial<ChatCompletionOptions> = {},
+    onDelta?: (text: string) => void
   ): Promise<AIResponse<string>> {
-    return callGeminiApi<string>('chat', {
-      messages,
-      ...options,
-    });
+    return callGeminiApi<string>(
+      'chat',
+      {
+        messages,
+        ...options,
+      },
+      onDelta
+    );
   },
 
   /**
@@ -244,36 +295,11 @@ export const gemini = {
 
       // Chế độ stream NDJSON
       if (onDelta && contentType.includes('application/x-ndjson') && res.body) {
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let final: any = null;
-        const handleLine = (line: string) => {
-          if (!line.trim()) return;
-          try {
-            const evt = JSON.parse(line);
-            if (evt.type === 'delta' && typeof evt.text === 'string') onDelta(evt.text);
-            else if (evt.type === 'result') final = evt;
-          } catch {
-            console.warn('[GeminiClient] Dòng stream không hợp lệ:', line.slice(0, 120));
-          }
-        };
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          let idx: number;
-          while ((idx = buffer.indexOf('\n')) >= 0) {
-            handleLine(buffer.slice(0, idx));
-            buffer = buffer.slice(idx + 1);
-          }
-        }
-        handleLine(buffer + decoder.decode());
+        const final = await readNdjsonStream(res, onDelta);
         if (!final) {
           return { success: false, timedOut: true, error: AI_CLIENT_TIMEOUT_MESSAGE };
         }
-        const { type: _type, ...rest } = final;
-        return { ...rest, timedOut: isTimeoutError(rest.error) };
+        return { ...(final as any), timedOut: isTimeoutError(final.error) };
       }
 
       if (!contentType.includes('application/json')) {

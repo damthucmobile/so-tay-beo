@@ -68,14 +68,45 @@ export async function POST(req: NextRequest) {
             { status: 400 }
           );
         }
-        const result = await chatServer({
+        const chatOptions = {
           messages,
           model,
           temperature,
           maxOutputTokens,
           systemInstruction,
           apiKey: customApiKey,
-        });
+        };
+
+        // Stream NDJSON: {type:'delta',text} ... rồi {type:'result', ...AIResponse}
+        if (body.stream === true) {
+          const encoder = new TextEncoder();
+          const stream = new ReadableStream<Uint8Array>({
+            async start(controller) {
+              const send = (obj: unknown) =>
+                controller.enqueue(encoder.encode(JSON.stringify(obj) + '\n'));
+              try {
+                const result = await chatServer(chatOptions, {
+                  onDelta: (text) => send({ type: 'delta', text }),
+                });
+                send({ type: 'result', ...result });
+              } catch (err: any) {
+                console.error('[API /api/ai/gemini] Lỗi khi stream:', err);
+                send({ type: 'result', success: false, error: err?.message || 'Lỗi máy chủ nội bộ khi xử lý AI.' });
+              } finally {
+                controller.close();
+              }
+            },
+          });
+          return new Response(stream, {
+            headers: {
+              'Content-Type': 'application/x-ndjson; charset=utf-8',
+              'Cache-Control': 'no-cache, no-transform',
+              'X-Accel-Buffering': 'no',
+            },
+          });
+        }
+
+        const result = await chatServer(chatOptions);
         return NextResponse.json(result, { status: result.success ? 200 : 500 });
       }
 

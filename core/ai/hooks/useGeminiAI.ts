@@ -3,6 +3,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { gemini } from '../geminiClient';
 import { BaseAIOptions, ChatMessage, ChatAttachment } from '../types';
+import { toStreamingDisplayText } from '../agentActionDispatcher';
 
 export interface UseGeminiAIOptions extends BaseAIOptions {
   initialMessages?: ChatMessage[];
@@ -12,6 +13,8 @@ export interface SendMessageOptions extends BaseAIOptions {
   attachments?: ChatAttachment[];
   skipAppendUserMessage?: boolean;
   customUserMessage?: ChatMessage;
+  /** Hiện câu trả lời dần khi AI đang sinh (stream) */
+  stream?: boolean;
 }
 
 export function useGeminiAI(defaultOptions: UseGeminiAIOptions = {}) {
@@ -148,11 +151,41 @@ export function useGeminiAI(defaultOptions: UseGeminiAIOptions = {}) {
         };
       });
 
+      // Tin nhắn AI tạm thời khi stream, được điền dần rồi thay bằng bản cuối
+      const streamingMsgId = `model_stream_${Date.now()}`;
+      let streamedText = '';
+      const removeStreamingMsg = () =>
+        setChatMessages((prev) => prev.filter((m) => m.id !== streamingMsgId));
+      const onDelta = overrideOptions?.stream
+        ? (delta: string) => {
+            streamedText += delta;
+            const streamingMsg: ChatMessage = {
+              id: streamingMsgId,
+              role: 'model',
+              content: toStreamingDisplayText(streamedText),
+              timestamp: new Date().toISOString(),
+            };
+            setChatMessages((prev) => {
+              const idx = prev.findIndex((m) => m.id === streamingMsgId);
+              if (idx === -1) return [...prev, streamingMsg];
+              const next = prev.slice();
+              next[idx] = streamingMsg;
+              return next;
+            });
+          }
+        : undefined;
+
+      const { stream: _stream, ...chatOptions } = overrideOptions || {};
+
       try {
-        const res = await gemini.chat(sanitizedHistory, {
-          ...defaultOptions,
-          ...overrideOptions,
-        });
+        const res = await gemini.chat(
+          sanitizedHistory,
+          {
+            ...defaultOptions,
+            ...chatOptions,
+          },
+          onDelta
+        );
 
         if (res.success && res.data) {
           const newModelMsg: ChatMessage = {
@@ -161,9 +194,10 @@ export function useGeminiAI(defaultOptions: UseGeminiAIOptions = {}) {
             content: res.data,
             timestamp: new Date().toISOString(),
           };
-          setChatMessages((prev) => [...prev, newModelMsg]);
+          setChatMessages((prev) => [...prev.filter((m) => m.id !== streamingMsgId), newModelMsg]);
           return res.data;
         } else {
+          removeStreamingMsg();
           // Lỗi từ AI: Rollback tin nhắn người dùng chưa được phản hồi để tránh làm hỏng cấu trúc luân phiên user/model
           if (overrideOptions?.skipAppendUserMessage) {
             setChatMessages((prev) => prev.filter((m) => m.id !== newUserMsg.id));
@@ -175,6 +209,7 @@ export function useGeminiAI(defaultOptions: UseGeminiAIOptions = {}) {
           return null;
         }
       } catch (e: any) {
+        removeStreamingMsg();
         // Rollback nếu gặp ngoại lệ mạng
         if (overrideOptions?.skipAppendUserMessage) {
           setChatMessages((prev) => prev.filter((m) => m.id !== newUserMsg.id));
